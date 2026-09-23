@@ -15,13 +15,14 @@ import type {
 export function findSwings(candles: Candle[], lookback = 3): SwingPoint[] {
   const swings: SwingPoint[] = [];
   for (let i = lookback; i < candles.length - lookback; i++) {
-    const c = candles[i];
+    const c = candles[i]!;
     let isHigh = true;
     let isLow = true;
     for (let j = i - lookback; j <= i + lookback; j++) {
       if (j === i) continue;
-      if (candles[j].high >= c.high) isHigh = false;
-      if (candles[j].low <= c.low) isLow = false;
+      const o = candles[j]!;
+      if (o.high >= c.high) isHigh = false;
+      if (o.low <= c.low) isLow = false;
     }
     if (isHigh) swings.push({ index: i, time: c.time, price: c.high, kind: "high" });
     else if (isLow) swings.push({ index: i, time: c.time, price: c.low, kind: "low" });
@@ -58,7 +59,7 @@ export function analyzeStructure(candles: Candle[], lookback = 3): MarketStructu
   return {
     swings,
     labels,
-    lastLabel: meaningful.length ? meaningful[meaningful.length - 1] : "none",
+    lastLabel: meaningful.length ? meaningful[meaningful.length - 1]! : "none",
     bias,
   };
 }
@@ -74,7 +75,7 @@ export function supportResistance(
 
   for (const s of swings) {
     const existing = clusters.find(
-      (c) => Math.abs(c.price - s.price) / s.price * 100 <= tolerancePct,
+      (c) => (Math.abs(c.price - s.price) / s.price) * 100 <= tolerancePct,
     );
     if (existing) {
       existing.price = (existing.price * existing.count + s.price) / (existing.count + 1);
@@ -84,7 +85,7 @@ export function supportResistance(
     }
   }
 
-  const sorted = clusters.sort((a, b) => b.count - a.count);
+  const sorted = [...clusters].sort((a, b) => b.count - a.count);
   const supports = sorted
     .filter((c) => c.price < price)
     .map((c) => c.price)
