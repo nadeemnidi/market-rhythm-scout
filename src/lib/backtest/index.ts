@@ -1,0 +1,175 @@
+/**
+ * Simulated historical backtest.
+ *
+ * Results are CALCULATIONS over the selected candle history with the fee and
+ * slippage assumptions supplied by the user. They are not live trading results
+ * and are labelled "simulated" everywhere in the UI.
+ *
+ * Execution model (deliberately conservative):
+ * - A signal evaluated on bar i is entered at the OPEN of bar i+1.
+ * - Entry price is adjusted by slippage against the trader.
+ * - If a bar touches both stop and target, the STOP is assumed to hit first.
+ * - Position size is derived from risk-per-trade and the stop distance.
+ * - Open trades are closed at the last available close ("timeout").
+ */
+import { buildTimeframeContext, generateSignal } from "@/lib/strategy";
+import type {
+  BacktestConfig,
+  BacktestResult,
+  BacktestTrade,
+  Candle,
+  EngineSettings,
+  Timeframe,
+} from "@/lib/types";
+import { DEFAULT_ENGINE_SETTINGS } from "@/lib/types";
+
+export const BACKTEST_WARMUP = 210;
+/** Bars a trade may stay open before it is closed at market. */
+export const MAX_BARS_IN_TRADE = 48;
+
+export interface RunBacktestInput {
+  config: BacktestConfig;
+  candles: Candle[];
+  settings?: EngineSettings;
+  isDemoData: boolean;
+}
+
+export function runBacktest({
+  config,
+  candles,
+  settings = DEFAULT_ENGINE_SETTINGS,
+  isDemoData,
+}: RunBacktestInput): BacktestResult {
+  const engine: EngineSettings = { ...settings, minScore: config.minScore };
+  const timeframe: Timeframe = config.timeframe;
+  const from = Date.parse(config.from);
+  const to = Date.parse(config.to);
+
+  const trades: BacktestTrade[] = [];
+  const equityCurve: { time: number; equity: number }[] = [];
+  let equity = config.startingEquity;
+  let peak = equity;
+  let maxDrawdownPct = 0;
+  let barsTested = 0;
+
+  let i = BACKTEST_WARMUP;
+  while (i < candles.length - 1) {
+    const bar = candles[i]!;
+    if (!Number.isNaN(from) && bar.time < from) {
+      i++;
+      continue;
+    }
+    if (!Number.isNaN(to) && bar.time > to) break;
+    barsTested++;
+
+    const window = candles.slice(0, i + 1);
+    const ctx = buildTimeframeContext(timeframe, window, engine);
+    const signal = generateSignal({
+      symbol: config.symbol,
+      contexts: { [timeframe]: ctx },
+      settings: engine,
+      triggerTimeframe: timeframe,
+      isDemoData,
+      now: bar.time,
+    });
+
+    if (signal.direction === "WAIT" || !signal.levels) {
+      i++;
+      continue;
+    }
+
+    const dir = signal.direction === "LONG" ? 1 : -1;
+    const next = candles[i + 1]!;
+    const slip = next.open * (config.slippagePct / 100);
+    const entry = next.open + dir * slip;
+    const risk = Math.abs(signal.levels.riskPerUnit);
+    if (risk <= 0) {
+      i++;
+      continue;
+    }
+    const stop = entry - dir * risk;
+    const target = entry + dir * risk * settings.targetsR[1];
+
+    let exitIndex = -1;
+    let exitPrice = entry;
+    let reason: BacktestTrade["reason"] = "timeout";
+
+    for (let j = i + 1; j < Math.min(candles.length, i + 1 + MAX_BARS_IN_TRADE); j++) {
+      const c = candles[j]!;
+      const stopHit = dir === 1 ? c.low <= stop : c.high >= stop;
+      const targetHit = dir === 1 ? c.high >= target : c.low <= target;
+      if (stopHit) {
+        exitIndex = j;
+        exitPrice = stop;
+        reason = "stop";
+        break;
+      }
+      if (targetHit) {
+        exitIndex = j;
+        exitPrice = target;
+        reason = "target";
+        break;
+      }
+    }
+    if (exitIndex === -1) {
+      exitIndex = Math.min(candles.length - 1, i + MAX_BARS_IN_TRADE);
+      exitPrice = candles[exitIndex]!.close;
+      reason = "timeout";
+    }
+
+    const exitWithSlip = exitPrice - dir * exitPrice * (config.slippagePct / 100);
+    const riskCapital = equity * (config.riskPerTradePct / 100);
+    const size = riskCapital / risk;
+    const gross = (exitWithSlip - entry) * dir * size;
+    const fees = (entry + exitWithSlip) * size * (config.feePct / 100);
+    const pnl = gross - fees;
+    equity += pnl;
+
+    trades.push({
+      entryTime: next.time,
+      exitTime: candles[exitIndex]!.time,
+      direction: signal.direction,
+      entry,
+      exit: exitWithSlip,
+      stopLoss: stop,
+      target,
+      rMultiple: riskCapital === 0 ? 0 : pnl / riskCapital,
+      pnl,
+      reason,
+      score: signal.score,
+    });
+
+    equityCurve.push({ time: candles[exitIndex]!.time, equity });
+    peak = Math.max(peak, equity);
+    maxDrawdownPct = Math.max(maxDrawdownPct, peak === 0 ? 0 : ((peak - equity) / peak) * 100);
+
+    i = exitIndex + 1;
+  }
+
+  const wins = trades.filter((t) => t.pnl > 0);
+  const losses = trades.filter((t) => t.pnl <= 0);
+  const grossProfit = wins.reduce((s, t) => s + t.pnl, 0);
+  const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnl, 0));
+  const avgR =
+    trades.length === 0 ? 0 : trades.reduce((s, t) => s + t.rMultiple, 0) / trades.length;
+
+  return {
+    config,
+    trades,
+    totalTrades: trades.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRatePct: trades.length === 0 ? 0 : (wins.length / trades.length) * 100,
+    netReturnPct:
+      config.startingEquity === 0
+        ? 0
+        : ((equity - config.startingEquity) / config.startingEquity) * 100,
+    profitFactor: grossLoss === 0 ? (grossProfit > 0 ? null : 0) : grossProfit / grossLoss,
+    maxDrawdownPct,
+    averageR: avgR,
+    expectancyR: avgR,
+    equityCurve: [{ time: candles[BACKTEST_WARMUP]?.time ?? Date.now(), equity: config.startingEquity }, ...equityCurve],
+    barsTested,
+    isDemoData,
+  };
+}
