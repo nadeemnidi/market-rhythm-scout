@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BacktestRouteImport } from './routes/backtest'
+import { Route as HistoryRouteImport } from './routes/history'
 import { Route as ScannerRouteImport } from './routes/scanner'
 import { Route as SignalsSymbolRouteImport } from './routes/signals.$symbol'
 
@@ -22,6 +23,11 @@ const IndexRoute = IndexRouteImport.update({
 const BacktestRoute = BacktestRouteImport.update({
   id: '/backtest',
   path: '/backtest',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HistoryRoute = HistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ScannerRoute = ScannerRouteImport.update({
@@ -38,12 +44,14 @@ const SignalsSymbolRoute = SignalsSymbolRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/backtest': typeof BacktestRoute
+  '/history': typeof HistoryRoute
   '/scanner': typeof ScannerRoute
   '/signals/$symbol': typeof SignalsSymbolRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/backtest': typeof BacktestRoute
+  '/history': typeof HistoryRoute
   '/scanner': typeof ScannerRoute
   '/signals/$symbol': typeof SignalsSymbolRoute
 }
@@ -51,20 +59,28 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/backtest': typeof BacktestRoute
+  '/history': typeof HistoryRoute
   '/scanner': typeof ScannerRoute
   '/signals/$symbol': typeof SignalsSymbolRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/backtest' | '/scanner' | '/signals/$symbol'
+  fullPaths: '/' | '/backtest' | '/history' | '/scanner' | '/signals/$symbol'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/backtest' | '/scanner' | '/signals/$symbol'
-  id: '__root__' | '/' | '/backtest' | '/scanner' | '/signals/$symbol'
+  to: '/' | '/backtest' | '/history' | '/scanner' | '/signals/$symbol'
+  id:
+    | '__root__'
+    | '/'
+    | '/backtest'
+    | '/history'
+    | '/scanner'
+    | '/signals/$symbol'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BacktestRoute: typeof BacktestRoute
+  HistoryRoute: typeof HistoryRoute
   ScannerRoute: typeof ScannerRoute
   SignalsSymbolRoute: typeof SignalsSymbolRoute
 }
@@ -83,6 +99,13 @@ declare module '@tanstack/react-router' {
       path: '/backtest'
       fullPath: '/backtest'
       preLoaderRoute: typeof BacktestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/history': {
+      id: '/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof HistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/scanner': {
@@ -105,6 +128,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BacktestRoute: BacktestRoute,
+  HistoryRoute: HistoryRoute,
   ScannerRoute: ScannerRoute,
   SignalsSymbolRoute: SignalsSymbolRoute,
 }
