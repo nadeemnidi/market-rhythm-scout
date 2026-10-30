@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertTriangle, Radio, ServerCrash } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
@@ -128,7 +129,7 @@ function SignalCardView({ s }: { s: FuturesSignalCard }) {
         <dt className="text-muted-foreground">Entry zone</dt><dd>{formatPrice(s.entryZone[0])} – {formatPrice(s.entryZone[1])}</dd>
         <dt className="text-muted-foreground">Invalidation / SL</dt><dd className="text-bear">{formatPrice(s.stopLoss)}</dd>
         {s.takeProfits.map((tp, i) => (
-          <><dt key={`l${i}`} className="text-muted-foreground">TP{i + 1}</dt><dd key={`v${i}`} className="text-bull">{formatPrice(tp)}</dd></>
+          <Fragment key={i}><dt className="text-muted-foreground">TP{i + 1}</dt><dd className="text-bull">{formatPrice(tp)}</dd></Fragment>
         ))}
         <dt className="text-muted-foreground">Order-flow proxy</dt>
         <dd>{s.orderFlow ? `${s.orderFlow.bias} (${((s.orderFlow.deltaRatio ?? 0) * 100).toFixed(1)}%)` : "unavailable"}</dd>
