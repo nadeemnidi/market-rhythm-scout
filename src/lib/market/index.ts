@@ -1,13 +1,16 @@
 import type { DataSourceId, MarketDataSource } from "@/lib/types";
 import { binanceDataSource } from "./binance";
+import { binanceFuturesDataSource } from "./binance-futures";
 import { demoDataSource, DEMO_SYMBOLS } from "./demo";
 
 export { DEMO_SYMBOLS, demoDataSource, generateDemoCandles } from "./demo";
 export { binanceDataSource } from "./binance";
+export { binanceFuturesDataSource } from "./binance-futures";
 
 const SOURCES: Record<DataSourceId, MarketDataSource> = {
   demo: demoDataSource,
   binance: binanceDataSource,
+  "binance-futures": binanceFuturesDataSource,
 };
 
 /**

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Activity, BarChart3, FlaskConical, History, Radar, Settings2 } from "lucide-react";
+import { Activity, Bell, BarChart3, FlaskConical, History, Radar, Settings2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/", label: "Dashboard", icon: Activity },
   { to: "/scanner", label: "Scanner", icon: Radar },
+  { to: "/monitor", label: "Monitor", icon: Bell },
   { to: "/backtest", label: "Backtest", icon: FlaskConical },
   { to: "/history", label: "History", icon: History },
   { to: "/settings", label: "Settings", icon: Settings2 },
