@@ -50,7 +50,7 @@ export interface CandleRequest {
   limit: number;
 }
 
-export type DataSourceId = "demo" | "binance";
+export type DataSourceId = "demo" | "binance" | "binance-futures";
 
 export interface MarketDataSource {
   id: DataSourceId;
@@ -229,11 +229,17 @@ export interface AppSettings extends EngineSettings {
   accountSize: number;
   watchlist: string[];
   theme: "dark" | "light";
+  /**
+   * Telegram alerts are sent by the always-on monitor worker. The bot token and
+   * chat id live ONLY in the worker's environment variables, never in the browser.
+   */
   telegram: {
     enabled: boolean;
-    botToken: string;
-    chatId: string;
   };
+  /** Base URL of the always-on monitor worker, e.g. https://monitor.example.com */
+  monitorUrl: string;
+  /** Show browser notifications for new monitor signals while a tab is open. */
+  browserNotifications: boolean;
 }
 
 export type SignalOutcome = "open" | "tp1" | "tp2" | "tp3" | "stopped" | "cancelled";

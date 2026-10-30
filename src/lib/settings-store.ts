@@ -20,7 +20,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accountSize: 10000,
   watchlist: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "LINKUSDT", "DOGEUSDT"],
   theme: "dark",
-  telegram: { enabled: false, botToken: "", chatId: "" },
+  telegram: { enabled: false },
+  monitorUrl: "",
+  browserNotifications: false,
 };
 
 function isBrowser(): boolean {
@@ -37,7 +39,8 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       weights: { ...DEFAULT_SETTINGS.weights, ...(parsed.weights ?? {}) },
-      telegram: { ...DEFAULT_SETTINGS.telegram, ...(parsed.telegram ?? {}) },
+      // Only keep `enabled`; any legacy botToken/chatId stored in the browser is dropped.
+      telegram: { enabled: Boolean(parsed.telegram?.enabled) },
     };
   } catch {
     return DEFAULT_SETTINGS;
