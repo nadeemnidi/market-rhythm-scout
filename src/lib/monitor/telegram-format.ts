@@ -15,7 +15,7 @@ export function formatTelegramSignal(c: FuturesSignalCard): string {
   const arrow = c.direction === "LONG" ? "🟢 LONG" : "🔴 SHORT";
   const of = c.orderFlow;
   const ofLine = of
-    ? `Order-flow proxy (${Math.round(of.windowMs / 60000)}m aggTrade): ${of.bias} · delta ${(of.deltaRatio ?? 0 * 100).toFixed ? ((of.deltaRatio ?? 0) * 100).toFixed(1) : "0"}%`
+    ? `Order-flow proxy (${Math.round(of.windowMs / 60000)}m aggTrade): ${of.bias} · delta ${((of.deltaRatio ?? 0) * 100).toFixed(1)}%`
     : "Order-flow proxy: unavailable";
   const lines = [
     `<b>${arrow} ${escapeHtml(c.symbol)}</b> · ${escapeHtml(c.timeframe)} · Binance USD-M perp`,
