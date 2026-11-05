@@ -62,7 +62,11 @@ export class OrderFlowTracker {
   private prune(now: number): void {
     const cutoff = now - this.windowMs;
     let i = 0;
-    while (i < this.trades.length && this.trades[i].time < cutoff) i++;
+    while (i < this.trades.length) {
+      const t = this.trades[i];
+      if (!t || t.time >= cutoff) break;
+      i++;
+    }
     if (i > 0) this.trades.splice(0, i);
   }
 
@@ -108,9 +112,9 @@ export function summarizeTrades(
 export function parseAggTrade(raw: unknown): AggTradeEvent | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const price = Number(r.p);
-  const qty = Number(r.q);
-  const time = Number(r.T);
+  const price = Number(r["p"]);
+  const qty = Number(r["q"]);
+  const time = Number(r["T"]);
   if (!Number.isFinite(price) || !Number.isFinite(qty) || !Number.isFinite(time)) return null;
-  return { time, price, quantity: qty, buyerIsMaker: r.m === true };
+  return { time, price, quantity: qty, buyerIsMaker: r["m"] === true };
 }
