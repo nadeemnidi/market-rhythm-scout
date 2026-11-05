@@ -9,12 +9,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { AppSettings, Signal, StoredSignal } from "./types";
 import { DEFAULT_ENGINE_SETTINGS } from "./types";
 
-const SETTINGS_KEY = "cryptobise.settings.v1";
+const SETTINGS_KEY = "cryptobise.settings.v2";
 const HISTORY_KEY = "cryptobise.history.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ...DEFAULT_ENGINE_SETTINGS,
-  dataSource: "demo",
+  dataSource: "binance-futures",
   scanIntervalSec: 60,
   riskPerTradePct: 1,
   accountSize: 10000,
