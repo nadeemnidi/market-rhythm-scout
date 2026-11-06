@@ -4,6 +4,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { getDataSource } from "@/lib/market";
+import { closedOnly } from "@/lib/market/candles";
 import { buildTimeframeContext, generateSignal, type TimeframeContexts } from "@/lib/strategy";
 import type { AppSettings, Candle, Signal, Timeframe } from "@/lib/types";
 import { TIMEFRAMES } from "@/lib/types";
@@ -26,7 +27,8 @@ export async function analyzeSymbol(
   const contexts: TimeframeContexts = {};
 
   for (const tf of TIMEFRAMES) {
-    const data = await source.getCandles({ symbol, timeframe: tf, limit: 300 });
+    // Forming candle excluded: indicators/signals use closed candles only.
+    const data = closedOnly(await source.getCandles({ symbol, timeframe: tf, limit: 300 }), tf);
     candles[tf] = data;
     contexts[tf] = buildTimeframeContext(tf, data, settings);
   }
