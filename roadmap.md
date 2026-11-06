@@ -1,6 +1,11 @@
-# Multi-exchange upgrade
-- [ ] Audit existing features, sources, monitor, tests and docs.
-- [ ] Add public adapters, dynamic universe, bounded scheduling and freshness/consensus risk gates.
-- [ ] Integrate dashboard/scanner/detail/settings and browser-only alerts.
-- [ ] Add tests and update architecture/deployment docs.
-- [ ] Verify tests, preview build and live/browser flows; document external blockers.
+# Milestone 1 — confirmed-only scanner
+- [x] A Binance exchangeInfo universe + weight-aware scheduler with 429/418 backoff
+- [x] B Closed-candle filtering, freshness states, fail-closed
+- [x] C Binance derivatives evidence (premiumIndex, OI, OI hist, taker-buy)
+- [x] D Structure detectors (sweep, displacement, BOS/CHoCH, FVG, retest)
+- [x] E OKX SWAP + Bybit linear adapters and cross-check
+- [x] F Confirmed-signal output in scanner/detail
+- [x] G Browser alerts only for new confirmed; Telegram NOT CONNECTED
+- [x] H Disabled CoinGlass/Coinalyze adapters, source health labels
+- [x] I Tests + verify
+- [ ] Later: server sender for Telegram, CoinGlass/Coinalyze keys, TradingView webhook (needs Cloud + secret), 24/7 worker (VPS)

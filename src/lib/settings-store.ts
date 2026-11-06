@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ...DEFAULT_ENGINE_SETTINGS,
   dataSource: "binance-futures",
   scanIntervalSec: 60,
+  scanBatchSize: 40,
   riskPerTradePct: 1,
   accountSize: 10000,
   watchlist: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "LINKUSDT", "DOGEUSDT"],

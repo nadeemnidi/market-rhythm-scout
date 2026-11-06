@@ -35,6 +35,12 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  /** Close time, epoch ms (exchange-reported when available). */
+  closeTime?: number;
+  /** Quote-asset (USDT) volume when the venue reports it. */
+  quoteVolume?: number;
+  /** Taker-buy base volume (Binance kline field 9). Undefined = not observed. */
+  takerBuyVolume?: number;
 }
 
 export interface SymbolInfo {
@@ -224,6 +230,8 @@ export interface AppSettings extends EngineSettings {
   dataSource: DataSourceId;
   /** Scan refresh interval in seconds. */
   scanIntervalSec: number;
+  /** Symbols evaluated per confirmed-scanner batch (rotates through the universe). */
+  scanBatchSize: number;
   /** Account risk per trade, percent. Used for position sizing maths only. */
   riskPerTradePct: number;
   accountSize: number;

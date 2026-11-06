@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { runBacktest } from "@/lib/backtest";
+import { closedOnly } from "@/lib/market/candles";
 import { formatNumber, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { DEMO_SYMBOLS, getDataSource, symbolLabel } from "@/lib/market";
 import { useSettings } from "@/lib/settings-store";
@@ -95,7 +96,7 @@ function BacktestPage() {
     setRunning(true);
     try {
       const source = getDataSource(settings.dataSource);
-      const candles = await source.getCandles({ symbol, timeframe, limit: 1000 });
+      const candles = closedOnly(await source.getCandles({ symbol, timeframe, limit: 1000 }), timeframe);
       const config: BacktestConfig = {
         symbol,
         timeframe,

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSymbolAnalysis } from "@/lib/analysis";
+import { ConfirmedLevelsGrid, ConfirmedStatusBadge, EvidenceList } from "@/components/confirmed-bits";
+import { useConfirmedSymbol } from "@/lib/confirmed-scan";
 import { formatNumber, formatPct, formatPrice, formatTime, humanReason, humanWarning } from "@/lib/format";
 import { symbolLabel, symbolName } from "@/lib/market";
 import { useHistory, useSettings } from "@/lib/settings-store";
@@ -159,6 +161,7 @@ function SignalDetail() {
       subtitle={`Signal calculated ${formatTime(signal.createdAt)} on the ${TIMEFRAME_LABELS[signal.triggerTimeframe]} trigger timeframe.`}
       right={<DemoBadge isDemo={signal.isDemoData} />}
     >
+      <ConfirmedPanel symbol={symbol} />
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -310,5 +313,37 @@ function SignalDetail() {
         })}
       </div>
     </AppShell>
+  );
+}
+
+function ConfirmedPanel({ symbol }: { symbol: string }) {
+  const { settings } = useSettings();
+  const q = useConfirmedSymbol(symbol, settings);
+  return (
+    <Card className="mb-6">
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+        <CardTitle className="text-base">Confirmed-signal check (Binance USD-M, closed candles)</CardTitle>
+        {q.data ? <ConfirmedStatusBadge e={q.data} /> : null}
+      </CardHeader>
+      <CardContent>
+        {q.isLoading ? (
+          <Skeleton className="h-40 w-full" />
+        ) : q.isError || !q.data ? (
+          <p className="text-sm text-muted-foreground">
+            UNCONFIRMED — live data unavailable: {(q.error as Error | null)?.message ?? "unknown error"}.
+          </p>
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="lg:col-span-2"><EvidenceList e={q.data} /></div>
+            <div className="space-y-3">
+              <ConfirmedLevelsGrid e={q.data} />
+              <p className="text-xs text-muted-foreground">
+                Evaluated {formatTime(q.data.evaluatedAt)}. Rules-based checklist — not a probability or guarantee. No orders are placed.
+              </p>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

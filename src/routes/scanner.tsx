@@ -1,6 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { AppShell, DemoBadge } from "@/components/app-shell";
+import { AppShell } from "@/components/app-shell";
+import { ConfirmedStatusBadge, FeedBadge } from "@/components/confirmed-bits";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useConfirmedAlerts } from "@/lib/alerts";
+import { useConfirmedScanner } from "@/lib/confirmed-scan";
+import { formatTime } from "@/lib/format";
+import type { ConfirmedStatus } from "@/lib/strategy/confirm";
 import { DirectionBadge, ScoreMeter } from "@/components/signal-bits";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,7 +32,7 @@ import {
 } from "@/components/ui/table";
 import { useScan } from "@/lib/analysis";
 import { formatPrice } from "@/lib/format";
-import { DEMO_SYMBOLS, symbolLabel } from "@/lib/market";
+import { symbolLabel } from "@/lib/market";
 import { useSettings } from "@/lib/settings-store";
 import { TIMEFRAME_LABELS, type SignalDirection } from "@/lib/types";
 
@@ -47,14 +54,14 @@ export const Route = createFileRoute("/scanner")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: Scanner,
+  component: ScannerPage,
 });
 
 type DirectionFilter = "ALL" | SignalDirection;
 
-function Scanner() {
+function LegacyScanner() {
   const { settings } = useSettings();
-  const symbols = useMemo(() => DEMO_SYMBOLS.map((s) => s.symbol), []);
+  const symbols = settings.watchlist;
   const scan = useScan(symbols, settings);
 
   const [query, setQuery] = useState("");
@@ -76,11 +83,10 @@ function Scanner() {
   }, [scan.data, query, direction, minScore, triggerOnly]);
 
   return (
-    <AppShell
-      title="Signal scanner"
-      subtitle="Every symbol scored by the same rules. Filters only hide rows — they never change how scores are calculated."
-      right={<DemoBadge isDemo={settings.dataSource === "demo"} />}
-    >
+    <>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Legacy weighted rule score for your watchlist ({settings.dataSource === "demo" ? "DEMO data" : "live data"}, closed candles only). This score is NOT a confirmation and NOT a probability — only the Confirmed tab can produce a tradeable signal.
+      </p>
       <Card className="mb-6">
         <CardContent className="grid gap-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1.5">
@@ -208,6 +214,192 @@ function Scanner() {
           </Table>
         </Card>
       )}
+    </>
+  );
+}
+
+function ScannerPage() {
+  return (
+    <AppShell
+      title="Signal scanner"
+      subtitle="Confirmed-only scan of every Binance USD-M USDT perpetual. Missing or stale data fails closed to UNCONFIRMED / NO TRADE. No orders are ever placed."
+    >
+      <Tabs defaultValue="confirmed">
+        <TabsList className="mb-4">
+          <TabsTrigger value="confirmed">Confirmed (all perpetuals)</TabsTrigger>
+          <TabsTrigger value="legacy">Rule score (watchlist)</TabsTrigger>
+        </TabsList>
+        <TabsContent value="confirmed">
+          <ConfirmedScanner />
+        </TabsContent>
+        <TabsContent value="legacy">
+          <LegacyScanner />
+        </TabsContent>
+      </Tabs>
     </AppShell>
+  );
+}
+
+type StatusFilter = "ALL" | ConfirmedStatus;
+
+function ConfirmedScanner() {
+  const { settings } = useSettings();
+  const scan = useConfirmedScanner(settings);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("ALL");
+  const evals = useMemo(() => Object.values(scan.results), [scan.results]);
+  useConfirmedAlerts(evals, settings.browserNotifications);
+
+  const order: Record<ConfirmedStatus, number> = { CONFIRMED: 0, UNCONFIRMED: 1, NO_TRADE: 2 };
+  const rows = useMemo(() => {
+    const q = query.trim().toUpperCase();
+    return evals
+      .filter((e) => (q ? e.symbol.includes(q) : true))
+      .filter((e) => (status === "ALL" ? true : e.status === status))
+      .sort((a, b) => order[a.status] - order[b.status] || a.symbol.localeCompare(b.symbol));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evals, query, status]);
+
+  const total = scan.universe.data?.symbols.length ?? 0;
+  const confirmed = evals.filter((e) => e.status === "CONFIRMED").length;
+  const binance = scan.schedulers[0];
+
+  return (
+    <>
+      <Card className="mb-4">
+        <CardContent className="grid gap-3 py-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <div className="text-xs text-muted-foreground">Universe (TRADING · USDT · PERPETUAL)</div>
+            <div className="font-semibold tabular-nums">
+              {scan.universe.isError ? <span className="text-bear">unavailable</span> : scan.universe.isLoading ? "loading…" : `${total} contracts`}
+            </div>
+            {scan.universe.data ? <div className="text-xs text-muted-foreground">listing fetched {formatTime(scan.universe.data.fetchedAt)}</div> : null}
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Coverage this session</div>
+            <div className="font-semibold tabular-nums">{evals.length} / {total} evaluated</div>
+            <div className="text-xs text-muted-foreground">{settings.scanBatchSize} per batch · every {Math.max(30, settings.scanIntervalSec)}s{scan.running ? " · scanning…" : ""}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Confirmed now</div>
+            <div className="font-semibold tabular-nums">{confirmed}</div>
+            <div className="text-xs text-muted-foreground">last batch {scan.lastBatchAt ? formatTime(scan.lastBatchAt) : "—"}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Request budget</div>
+            {scan.schedulers.map((s) => (
+              <div key={s.name} className="text-xs tabular-nums">
+                {s.name}: {s.usedWeight}/{s.budgetPerMinute}
+                {s.pausedUntil ? <span className="text-bear"> · paused until {formatTime(s.pausedUntil)}</span> : null}
+              </div>
+            ))}
+            {!binance ? <div className="text-xs text-muted-foreground">…</div> : null}
+          </div>
+        </CardContent>
+      </Card>
+
+      {scan.universe.isError ? (
+        <Card className="mb-4 border-destructive/40">
+          <CardContent className="py-4 text-sm text-muted-foreground">
+            Binance exchangeInfo could not be loaded ({(scan.universe.error as Error).message}). No signals can be confirmed. Binance may block this region.
+          </CardContent>
+        </Card>
+      ) : null}
+      {(scan.venueErrors.okx || scan.venueErrors.bybit || scan.venueErrors.premium) ? (
+        <Card className="mb-4 border-warning/40">
+          <CardContent className="space-y-1 py-3 text-xs text-muted-foreground">
+            {scan.venueErrors.premium ? <div>Binance mark/funding: <span className="text-warning">{scan.venueErrors.premium}</span></div> : null}
+            {scan.venueErrors.okx ? <div>OKX: <span className="text-warning">{scan.venueErrors.okx}</span></div> : null}
+            {scan.venueErrors.bybit ? <div>Bybit: <span className="text-warning">{scan.venueErrors.bybit}</span></div> : null}
+            <div>Affected setups stay UNCONFIRMED.</div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card className="mb-4">
+        <CardContent className="grid gap-4 py-4 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="confirmed-search">Symbol</Label>
+            <Input id="confirmed-search" placeholder="e.g. BTC" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Status</Label>
+            <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All</SelectItem>
+                <SelectItem value="CONFIRMED">Confirmed only</SelectItem>
+                <SelectItem value="UNCONFIRMED">Unconfirmed (data missing)</SelectItem>
+                <SelectItem value="NO_TRADE">No trade</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex items-end">
+            <Button variant="outline" size="sm" disabled={scan.running || !scan.universe.data} onClick={() => void scan.runBatch()}>
+              Scan next batch now
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Symbol</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Setup stage (15m)</TableHead>
+              <TableHead className="text-right">Last closed 15m</TableHead>
+              <TableHead>Binance feeds</TableHead>
+              <TableHead>Venues</TableHead>
+              <TableHead className="text-right">Evaluated</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                  {evals.length === 0 ? "First batch is loading…" : "No symbols match the current filters."}
+                </TableCell>
+              </TableRow>
+            ) : (
+              rows.map((e) => {
+                const feeds = e.checks.filter((c) => c.group === "data");
+                const venues = e.checks.filter((c) => c.id === "venue_okx" || c.id === "venue_bybit");
+                return (
+                  <TableRow key={e.symbol}>
+                    <TableCell>
+                      <Link to="/signals/$symbol" params={{ symbol: e.symbol }} className="font-medium hover:text-primary">
+                        {e.symbol}
+                      </Link>
+                    </TableCell>
+                    <TableCell><ConfirmedStatusBadge e={e} /></TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{e.side ? `${e.side} · ` : ""}{e.stage}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatPrice(e.lastClose)}</TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {feeds.map((c) => (
+                          <span key={c.id} title={c.detail}>
+                            <FeedBadge state={(c.detail.split(":")[0] as "LIVE") ?? "UNAVAILABLE"} />
+                          </span>
+                        ))}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {venues.length === 0 ? <span className="text-muted-foreground">not needed</span> : venues.map((v) => (
+                        <div key={v.id} className={v.pass ? "text-bull" : "text-warning"} title={v.detail}>
+                          {v.id.replace("venue_", "").toUpperCase()} {v.pass ? "✓" : "✗"}
+                        </div>
+                      ))}
+                    </TableCell>
+                    <TableCell className="text-right text-xs text-muted-foreground">{formatTime(e.evaluatedAt)}</TableCell>
+                  </TableRow>
+                );
+              })
+            )}
+          </TableBody>
+        </Table>
+      </Card>
+    </>
   );
 }
