@@ -100,7 +100,7 @@ function SettingsPage() {
           </p>
 
           <h2 className="pt-2 text-sm font-semibold">Browser notifications</h2>
-          <p className="text-xs text-muted-foreground">Only fire while a CryptoBise tab is open on the Monitor page. Permission: <b>{perm}</b></p>
+          <p className="text-xs text-muted-foreground">Fire only for newly CONFIRMED signals while the Scanner tab is open (duplicates suppressed for 24h). Permission: <b>{perm}</b></p>
           <div className="flex items-center gap-3">
             {perm !== "granted" ? (
               <Button size="sm" variant="outline" disabled={perm === "unsupported" || perm === "denied"} onClick={requestPermission}>
