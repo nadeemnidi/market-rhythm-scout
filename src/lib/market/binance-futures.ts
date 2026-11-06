@@ -55,7 +55,7 @@ export async function fetchFuturesKlines(
 // ---------- Universe ----------
 
 export interface FuturesSymbol extends SymbolInfo {
-  onboardDate?: number;
+  onboardDate?: number | undefined;
 }
 
 interface RawExchangeSymbol {
@@ -118,7 +118,7 @@ export interface PremiumIndex {
 export async function fetchPremiumIndexAll(): Promise<Map<string, PremiumIndex>> {
   const res = await binanceScheduler.fetch(`${FAPI_BASE}/fapi/v1/premiumIndex`, 10);
   if (!res.ok) throw new Error(`Binance premiumIndex failed (${res.status})`);
-  const rows = (await res.json()) as Record<string, string | number>[];
+  const rows = (await res.json()) as { symbol: string; markPrice: string; lastFundingRate: string; nextFundingTime: number; time: number }[];
   return new Map(
     rows.map((r) => [
       String(r.symbol),

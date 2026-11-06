@@ -49,7 +49,7 @@ export function useConfirmedAlerts(evals: ConfirmedEvaluation[], enabled: boolea
       const l = e.levels;
       new Notification(`CONFIRMED ${e.direction} ${e.symbol} · 15m`, {
         body: l ? `Entry ${l.entry} · SL ${l.stopLoss.toPrecision(6)} · TP1 ${l.takeProfit1.toPrecision(6)} · TP2 ${l.takeProfit2.toPrecision(6)}` : "",
-        tag: confirmedAlertKey(e) ?? undefined,
+        tag: confirmedAlertKey(e) ?? e.symbol,
       });
     }
   }, [evals, enabled]);
