@@ -10,6 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { useMonitorHealth } from "@/lib/monitor/use-monitor";
 import { useSettings } from "@/lib/settings-store";
+import { FeedBadge } from "@/components/confirmed-bits";
+import { PROVIDERS } from "@/lib/providers";
 import type { DataSourceId } from "@/lib/types";
 
 export const Route = createFileRoute("/settings")({
@@ -113,14 +115,29 @@ function SettingsPage() {
           {perm === "denied" ? <p className="text-xs text-bear">Blocked in browser settings — re-enable notifications for this site there.</p> : null}
 
           <h2 className="pt-2 text-sm font-semibold">Telegram alerts</h2>
-          <p className="text-xs text-muted-foreground">
-            The bot token and chat ID are set only as environment variables on the monitor server
-            (<code>TELEGRAM_BOT_TOKEN</code>, <code>TELEGRAM_CHAT_ID</code>). They are never entered or stored here.
-          </p>
           <p className="text-xs">
-            Server reports:{" "}
-            {health.data ? (health.data.telegramConfigured ? <span className="text-bull">Telegram configured</span> : <span className="text-warning">Telegram not configured</span>) : <span className="text-muted-foreground">unknown (monitor not reachable)</span>}
+            Status: <span className="font-semibold text-bear">NOT CONNECTED</span>
           </p>
+          <p className="text-xs text-muted-foreground">
+            Needs a secure server-side sender and bot credentials. Bot tokens are never entered or stored in this browser.
+          </p>
+        </Card>
+        <Card className="space-y-3 p-5 lg:col-span-2">
+          <h2 className="text-sm font-semibold">Data sources &amp; integrations</h2>
+          <ul className="space-y-2">
+            {PROVIDERS.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-start justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-medium text-foreground">{p.name} <span className="text-muted-foreground">· {p.role}</span></div>
+                  <div className="text-muted-foreground">{p.detail}</div>
+                </div>
+                <FeedBadge state={p.status} />
+              </li>
+            ))}
+          </ul>
+          <div className="grid grid-cols-2 gap-3 pt-2 sm:max-w-sm">
+            <NumberField label="Confirmed scan batch size" value={settings.scanBatchSize} onChange={(v) => update({ scanBatchSize: Math.min(100, Math.max(5, Math.round(v))) })} />
+          </div>
         </Card>
       </div>
     </AppShell>
