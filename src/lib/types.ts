@@ -230,6 +230,8 @@ export interface AppSettings extends EngineSettings {
   dataSource: DataSourceId;
   /** Scan refresh interval in seconds. */
   scanIntervalSec: number;
+  /** Symbols evaluated per confirmed-scanner batch (rotates through the universe). */
+  scanBatchSize: number;
   /** Account risk per trade, percent. Used for position sizing maths only. */
   riskPerTradePct: number;
   accountSize: number;
