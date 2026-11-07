@@ -74,6 +74,7 @@ export function parseOkxCandles(rows: string[][], tf: Timeframe): Candle[] {
 /** Bybit rows: [start,o,h,l,c,volume,turnover], newest first. */
 export function parseBybitCandles(rows: string[][], tf: Timeframe): Candle[] {
   return rows
+    .filter((r) => r.length >= 7 && r.slice(0, 7).every((value) => value.trim() !== "" && Number.isFinite(Number(value))))
     .map((r) => ({
       time: Number(r[0]),
       open: Number(r[1]),

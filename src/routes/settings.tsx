@@ -83,9 +83,9 @@ function SettingsPage() {
         </Card>
 
         <Card className="space-y-4 p-5">
-          <h2 className="text-sm font-semibold">24/7 monitor connection</h2>
+          <h2 className="text-sm font-semibold">External monitor connection (not included)</h2>
           <p className="text-xs text-muted-foreground">
-            Continuous monitoring runs on your always-on server (see <code>worker/README.md</code>), not in this browser. Enter its public HTTPS address.
+            No always-on worker or scheduler is bundled. Optionally enter a separately operated HTTPS service that exposes <code>/health</code> and <code>/signals</code>.
           </p>
           <div className="flex gap-2">
             <Input placeholder="https://monitor.example.com" value={url} onChange={(e) => setUrl(e.target.value)} />

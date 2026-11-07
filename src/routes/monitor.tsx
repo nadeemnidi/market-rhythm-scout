@@ -45,8 +45,8 @@ function MonitorPage() {
 
   return (
     <AppShell
-      title="24/7 futures monitor"
-      subtitle="Binance USD-M USDT perpetuals, public market data only. No orders are placed. This page only displays what the always-on monitor reports — closing this tab does not stop monitoring, and the monitor does not run inside this website."
+      title="External futures monitor"
+      subtitle="Optional display for a separately operated monitor. No always-on worker is bundled or connected by default. Public read-only data only; no orders are placed."
       right={
         <Badge variant="outline" className={cn(
           state === "ok" && "border-bull/50 bg-bull/10 text-bull",
