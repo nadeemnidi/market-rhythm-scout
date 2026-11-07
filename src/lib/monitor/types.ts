@@ -5,7 +5,7 @@ export interface FuturesSignalCard {
   id: string;
   symbol: string;
   /** Optional for backward-compatible display; alerts require exactly CONFIRMED. */
-  status?: "CONFIRMED" | "UNCONFIRMED" | "NO_TRADE" | "LONG" | "SHORT" | "WAIT" | string;
+  status?: "CONFIRMED" | "UNCONFIRMED" | "NO_TRADE" | "LONG" | "SHORT" | "WAIT" | string | undefined;
   /** Explicit completed trigger-candle open time; candleCloseTime is not a substitute. */
   triggerCandleTime?: number | null;
   breakLevel?: number | null;
