@@ -14,10 +14,10 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/monitor")({
   head: () => ({
     meta: [
-      { title: "24/7 futures monitor — CryptoBise AI" },
-      { name: "description", content: "Status and signal cards from the always-on Binance USD-M perpetuals monitor." },
-      { property: "og:title", content: "24/7 futures monitor — CryptoBise AI" },
-      { property: "og:description", content: "Health, last event and Long/Short signal cards from the always-on monitor." },
+      { title: "External futures monitor — CryptoBise AI" },
+      { name: "description", content: "Optional external monitor status and signal cards; no always-on worker is bundled." },
+      { property: "og:title", content: "External futures monitor — CryptoBise AI" },
+      { property: "og:description", content: "Display self-reported health and signal cards from a separately operated monitor." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -45,8 +45,8 @@ function MonitorPage() {
 
   return (
     <AppShell
-      title="24/7 futures monitor"
-      subtitle="Binance USD-M USDT perpetuals, public market data only. No orders are placed. This page only displays what the always-on monitor reports — closing this tab does not stop monitoring, and the monitor does not run inside this website."
+      title="External futures monitor"
+      subtitle="Optional display for a separately operated monitor. No always-on worker is bundled or connected by default. Public read-only data only; no orders are placed."
       right={
         <Badge variant="outline" className={cn(
           state === "ok" && "border-bull/50 bg-bull/10 text-bull",
@@ -64,9 +64,8 @@ function MonitorPage() {
             <div className="text-sm">
               <p className="font-medium">No monitor connected</p>
               <p className="mt-1 text-muted-foreground">
-                The 24/7 monitor is a separate always-on server (VPS) you deploy from the <code>worker/</code> folder.
-                Once it is running, paste its address in{" "}
-                <Link to="/settings" className="text-primary underline">Settings</Link>.
+                No scheduled backend or worker is included. A separately operated service must expose compatible <code>/health</code> and <code>/signals</code> endpoints before its address is entered in{" "}
+                <Link to="/settings" className="text-primary underline">Settings</Link>. See the README for prerequisites.
               </p>
             </div>
           </div>

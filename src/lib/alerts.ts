@@ -9,9 +9,32 @@ import type { ConfirmedEvaluation } from "@/lib/strategy/confirm";
 export const ALERT_TTL_MS = 24 * 60 * 60_000;
 const KEY = "cryptobise.confirmed-alerts.v1";
 
-export function confirmedAlertKey(e: ConfirmedEvaluation): string | null {
-  if (e.status !== "CONFIRMED" || !e.direction || e.triggerCandleTime === null || e.breakLevel === null) return null;
+export interface ConfirmedAlertIdentity {
+  symbol: string;
+  status?: string | null | undefined;
+  direction?: string | null | undefined;
+  triggerCandleTime?: number | null | undefined;
+  breakLevel?: number | null | undefined;
+}
+
+/** Shared fail-closed identity gate for local and external-monitor alerts. */
+export function confirmedIdentityKey(e: ConfirmedAlertIdentity): string | null {
+  if (
+    e.status !== "CONFIRMED" ||
+    (e.direction !== "LONG" && e.direction !== "SHORT") ||
+    typeof e.triggerCandleTime !== "number" ||
+    !Number.isFinite(e.triggerCandleTime) ||
+    typeof e.breakLevel !== "number" ||
+    !Number.isFinite(e.breakLevel) ||
+    !e.symbol
+  ) {
+    return null;
+  }
   return `${e.symbol}|${e.direction}|${e.triggerCandleTime}|${e.breakLevel}`;
+}
+
+export function confirmedAlertKey(e: ConfirmedEvaluation): string | null {
+  return confirmedIdentityKey(e);
 }
 
 export function selectNewConfirmed(

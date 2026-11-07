@@ -53,7 +53,7 @@ function SettingsPage() {
     setPerm(p);
     if (p === "granted") {
       update({ browserNotifications: true });
-      new Notification("CryptoBise AI", { body: "Browser notifications enabled for this tab." });
+      new Notification("Notification permission test", { body: "Test only — not a market signal." });
     } else toast.error("Notifications were not allowed by the browser.");
   }
 
@@ -83,9 +83,9 @@ function SettingsPage() {
         </Card>
 
         <Card className="space-y-4 p-5">
-          <h2 className="text-sm font-semibold">24/7 monitor connection</h2>
+          <h2 className="text-sm font-semibold">External monitor connection (not included)</h2>
           <p className="text-xs text-muted-foreground">
-            Continuous monitoring runs on your always-on server (see <code>worker/README.md</code>), not in this browser. Enter its public HTTPS address.
+            No always-on worker or scheduler is bundled. Optionally enter a separately operated HTTPS service that exposes <code>/health</code> and <code>/signals</code>.
           </p>
           <div className="flex gap-2">
             <Input placeholder="https://monitor.example.com" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -100,7 +100,7 @@ function SettingsPage() {
           </p>
 
           <h2 className="pt-2 text-sm font-semibold">Browser notifications</h2>
-          <p className="text-xs text-muted-foreground">Fire only for newly CONFIRMED signals while the Scanner tab is open (duplicates suppressed for 24h). Permission: <b>{perm}</b></p>
+          <p className="text-xs text-muted-foreground">Market alerts fire only for newly CONFIRMED signals while a supported Scanner or Monitor tab is open. Scanner duplicates are suppressed for 24h; the permission test is not a market alert. Permission: <b>{perm}</b></p>
           <div className="flex items-center gap-3">
             {perm !== "granted" ? (
               <Button size="sm" variant="outline" disabled={perm === "unsupported" || perm === "denied"} onClick={requestPermission}>
