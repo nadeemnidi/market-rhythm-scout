@@ -64,9 +64,8 @@ function MonitorPage() {
             <div className="text-sm">
               <p className="font-medium">No monitor connected</p>
               <p className="mt-1 text-muted-foreground">
-                The 24/7 monitor is a separate always-on server (VPS) you deploy from the <code>worker/</code> folder.
-                Once it is running, paste its address in{" "}
-                <Link to="/settings" className="text-primary underline">Settings</Link>.
+                No scheduled backend or worker is included. A separately operated service must expose compatible <code>/health</code> and <code>/signals</code> endpoints before its address is entered in{" "}
+                <Link to="/settings" className="text-primary underline">Settings</Link>. See the README for prerequisites.
               </p>
             </div>
           </div>

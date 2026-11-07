@@ -136,6 +136,7 @@ describe("cross-exchange", () => {
     expect(mapToOkx("BTC", okx)).toBe("BTC-USDT-SWAP");
     expect(mapToOkx("1000PEPE", okx)).toBeNull();
     expect(mapToBybit("ETHUSDT", [{ symbol: "ETHUSDT", status: "Trading", quoteCoin: "USDT", contractType: "LinearPerpetual", baseCoin: "ETH" }])).toBe("ETHUSDT");
+    expect(mapToBybit("ETHUSDT", [{ symbol: "ETHUSDT", status: "Trading", quoteCoin: "USDT", contractType: "LinearPerpetual", baseCoin: "WETH" }])).toBeNull();
     expect(mapToBybit("ETHUSDT", [{ symbol: "ETHUSDT", status: "Closed", quoteCoin: "USDT", contractType: "LinearPerpetual", baseCoin: "ETH" }])).toBeNull();
   });
   it("OKX unconfirmed candles are dropped and order is ascending", () => {
