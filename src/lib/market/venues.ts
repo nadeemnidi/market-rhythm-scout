@@ -45,7 +45,12 @@ export function mapToOkx(binanceBase: string, instruments: OkxInstrument[]): str
 /** Binance symbol -> Bybit symbol, only for Trading USDT LinearPerpetual with identical name. */
 export function mapToBybit(binanceSymbol: string, instruments: BybitInstrument[]): string | null {
   const hit = instruments.find(
-    (i) => i.symbol === binanceSymbol && i.status === "Trading" && i.quoteCoin === "USDT" && i.contractType === "LinearPerpetual",
+    (i) =>
+      i.symbol === binanceSymbol &&
+      i.baseCoin === binanceSymbol.slice(0, -"USDT".length) &&
+      i.status === "Trading" &&
+      i.quoteCoin === "USDT" &&
+      i.contractType === "LinearPerpetual",
   );
   return hit ? hit.symbol : null;
 }

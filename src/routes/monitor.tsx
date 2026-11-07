@@ -14,10 +14,10 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/monitor")({
   head: () => ({
     meta: [
-      { title: "24/7 futures monitor — CryptoBise AI" },
-      { name: "description", content: "Status and signal cards from the always-on Binance USD-M perpetuals monitor." },
-      { property: "og:title", content: "24/7 futures monitor — CryptoBise AI" },
-      { property: "og:description", content: "Health, last event and Long/Short signal cards from the always-on monitor." },
+      { title: "External futures monitor — CryptoBise AI" },
+      { name: "description", content: "Optional external monitor status and signal cards; no always-on worker is bundled." },
+      { property: "og:title", content: "External futures monitor — CryptoBise AI" },
+      { property: "og:description", content: "Display self-reported health and signal cards from a separately operated monitor." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],

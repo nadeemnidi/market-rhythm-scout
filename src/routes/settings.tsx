@@ -53,7 +53,7 @@ function SettingsPage() {
     setPerm(p);
     if (p === "granted") {
       update({ browserNotifications: true });
-      new Notification("CryptoBise AI", { body: "Browser notifications enabled for this tab." });
+      new Notification("Notification permission test", { body: "Test only — not a market signal." });
     } else toast.error("Notifications were not allowed by the browser.");
   }
 

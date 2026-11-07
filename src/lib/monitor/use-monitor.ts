@@ -34,27 +34,25 @@ export function useMonitorSignals(monitorUrl: string) {
 }
 
 /**
- * Fires a browser notification for each signal not seen before in this tab.
- * Only works while a tab is open — the worker's Telegram alerts are the 24/7 path.
+ * Fires only for newly arriving, explicitly CONFIRMED external signals with a
+ * complete trigger identity. Existing history is baselined on the first load.
+ * Delivery still requires permission and a supported open browser context.
  */
 export function useSignalNotifications(signals: FuturesSignalCard[] | undefined, enabled: boolean) {
   const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!signals) return;
     if (seen.current === null) {
-      // First load: mark existing signals as seen so we don't spam history.
-      seen.current = new Set(signals.map((s) => s.id));
+      seen.current = monitorAlertBaseline(signals);
       return;
     }
-    for (const s of signals) {
-      if (seen.current.has(s.id)) continue;
-      seen.current.add(s.id);
-      if (enabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-        new Notification(`${s.direction} ${s.symbol} · ${s.timeframe}`, {
-          body: `Score ${s.score}/100 · SL ${s.stopLoss.toPrecision(6)} · TP1 ${s.takeProfits[0].toPrecision(6)}`,
-          tag: s.id,
-        });
-      }
-    }
+    const result = deliverMonitorSignalAlerts(signals, seen.current, {
+      enabled,
+      permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+      notify: (notification) => {
+        new Notification(notification.title, { body: notification.body, tag: notification.tag });
+      },
+    });
+    seen.current = result.seen;
   }, [signals, enabled]);
 }
