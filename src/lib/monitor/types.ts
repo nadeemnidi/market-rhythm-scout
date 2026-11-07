@@ -4,6 +4,11 @@ import type { Timeframe } from "@/lib/types";
 export interface FuturesSignalCard {
   id: string;
   symbol: string;
+  /** Optional for backward-compatible display; alerts require exactly CONFIRMED. */
+  status?: "CONFIRMED" | "UNCONFIRMED" | "NO_TRADE" | "LONG" | "SHORT" | "WAIT" | string;
+  /** Explicit completed trigger-candle open time; candleCloseTime is not a substitute. */
+  triggerCandleTime?: number | null;
+  breakLevel?: number | null;
   direction: "LONG" | "SHORT";
   timeframe: Timeframe;
   /** Rule-based score 0-100. Not a probability. */

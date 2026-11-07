@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { deliverMonitorSignalAlerts, monitorAlertBaseline } from "./alerts";
 import type { FuturesSignalCard, MonitorHealth } from "./types";
 
 function base(url: string): string {
