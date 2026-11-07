@@ -11,10 +11,10 @@ const KEY = "cryptobise.confirmed-alerts.v1";
 
 export interface ConfirmedAlertIdentity {
   symbol: string;
-  status?: string | null;
-  direction?: string | null;
-  triggerCandleTime?: number | null;
-  breakLevel?: number | null;
+  status?: string | null | undefined;
+  direction?: string | null | undefined;
+  triggerCandleTime?: number | null | undefined;
+  breakLevel?: number | null | undefined;
 }
 
 /** Shared fail-closed identity gate for local and external-monitor alerts. */
