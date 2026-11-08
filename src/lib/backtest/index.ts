@@ -27,6 +27,27 @@ export interface BacktestRunResult extends BacktestResult {
   candleCount: number;
   datasetStartTime: number | null;
   datasetEndTime: number | null;
+  /** V2 analytics only: present when `trackSkippedSignals` was enabled. */
+  skippedSignals?: SkippedSignalSummary;
+}
+
+/** Why a valid signal could not open a trade. Analytics only. */
+export type SkipReason = "position_open" | "position_exit_bar";
+
+export interface SkippedSignalEvent {
+  time: number;
+  direction: "LONG" | "SHORT";
+  score: number;
+  reason: SkipReason;
+  /** Entry time of the trade that was already open. */
+  openTradeEntryTime: number;
+}
+
+export interface SkippedSignalSummary {
+  LONG: number;
+  SHORT: number;
+  byReason: Record<SkipReason, number>;
+  events: SkippedSignalEvent[];
 }
 
 export interface RunBacktestInput {
@@ -35,6 +56,11 @@ export interface RunBacktestInput {
   settings?: EngineSettings;
   isDemoData: boolean;
   directionFilter?: BacktestDirectionFilter;
+  /**
+   * V2 analytics: also evaluate bars while a position is open and count
+   * signals that could not be taken. Read-only — never changes the loop.
+   */
+  trackSkippedSignals?: boolean;
 }
 
 /** Stable fingerprint of every candle and all available market-data fields. */
@@ -85,6 +111,7 @@ export function runBacktest({
   settings = DEFAULT_ENGINE_SETTINGS,
   isDemoData,
   directionFilter = "BOTH",
+  trackSkippedSignals = false,
 }: RunBacktestInput): BacktestRunResult {
   const engine: EngineSettings = { ...settings, minScore: config.minScore };
   const timeframe: Timeframe = config.timeframe;
@@ -97,6 +124,9 @@ export function runBacktest({
   let peak = equity;
   let maxDrawdownPct = 0;
   let barsTested = 0;
+  const skipped: SkippedSignalSummary | undefined = trackSkippedSignals
+    ? { LONG: 0, SHORT: 0, byReason: { position_open: 0, position_exit_bar: 0 }, events: [] }
+    : undefined;
 
   let i = BACKTEST_WARMUP;
   while (i < candles.length - 1) {
@@ -192,6 +222,38 @@ export function runBacktest({
       peak === 0 ? 0 : ((peak - equity) / peak) * 100,
     );
 
+    if (skipped) {
+      // Observe-only: bars i+1..exitIndex are skipped by V1 because a position is open.
+      for (let k = i + 1; k <= exitIndex; k++) {
+        const kb = candles[k]!;
+        if (!Number.isNaN(to) && kb.time > to) break;
+        const kSignal = generateSignal({
+          symbol: config.symbol,
+          contexts: { [timeframe]: buildTimeframeContext(timeframe, candles.slice(0, k + 1), engine) },
+          settings: engine,
+          triggerTimeframe: timeframe,
+          isDemoData,
+          now: kb.time,
+        });
+        if (
+          kSignal.direction === "WAIT" ||
+          !matchesDirectionFilter(kSignal.direction, directionFilter) ||
+          !kSignal.levels
+        )
+          continue;
+        const r: SkipReason = k === exitIndex ? "position_exit_bar" : "position_open";
+        skipped[kSignal.direction]++;
+        skipped.byReason[r]++;
+        skipped.events.push({
+          time: kb.time,
+          direction: kSignal.direction,
+          score: kSignal.score,
+          reason: r,
+          openTradeEntryTime: next.time,
+        });
+      }
+    }
+
     i = exitIndex + 1;
   }
 
@@ -231,5 +293,6 @@ export function runBacktest({
     candleCount: candles.length,
     datasetStartTime: candles[0]?.time ?? null,
     datasetEndTime: candles[candles.length - 1]?.time ?? null,
+    ...(skipped ? { skippedSignals: skipped } : {}),
   };
 }
