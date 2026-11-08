@@ -204,7 +204,7 @@ export function runBacktest({
     trades.push({
       entryTime: next.time,
       exitTime: candles[exitIndex]!.time,
-      direction: signal.direction,
+      direction: signal.direction as "LONG" | "SHORT",
       entry,
       exit: exitWithSlip,
       stopLoss: stop,
