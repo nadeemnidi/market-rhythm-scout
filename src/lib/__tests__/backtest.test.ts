@@ -1,11 +1,10 @@
-
 import { describe, expect, it } from "vitest";
 import {
   createCandleDatasetFingerprint,
   haveConsistentDatasets,
   matchesDirectionFilter,
+  type BacktestRunResult,
 } from "@/lib/backtest";
-import type { BacktestRunResult } from "@/lib/backtest";
 import type { Candle } from "@/lib/types";
 
 const sampleCandles: Candle[] = [
@@ -76,19 +75,11 @@ describe("Backtest candle dataset consistency", () => {
       ({ datasetFingerprint: fingerprint }) as BacktestRunResult;
 
     expect(
-      haveConsistentDatasets([
-        result("same-data"),
-        result("same-data"),
-        result("same-data"),
-      ]),
+      haveConsistentDatasets([result("same-data"), result("same-data"), result("same-data")]),
     ).toBe(true);
 
     expect(
-      haveConsistentDatasets([
-        result("same-data"),
-        result("different-data"),
-        result("same-data"),
-      ]),
+      haveConsistentDatasets([result("same-data"), result("different-data"), result("same-data")]),
     ).toBe(false);
   });
 });

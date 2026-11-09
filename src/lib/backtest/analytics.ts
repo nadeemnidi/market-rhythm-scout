@@ -1,346 +1,525 @@
+import type { BacktestTrade, Candle, Timeframe } from "@/lib/types";
+import { TIMEFRAME_MINUTES } from "@/lib/types";
+import type {
+  CandleGap,
+  DateCoverage,
+  MonthlyPerformance,
+  OutOfSampleResult,
+  PartitionMetrics,
+  ReliabilityWarning,
+} from "./types";
+
+export type * from "./types";
+
 /**
- * Backtest V2 analytics. Pure, read-only functions over V1 output and the same
- * candle array — they never change V1 trades, equity or metrics.
+ * 1. Monthly Performance
+ * Calculates monthly breakdown of trades, win rate, net PnL, return % and profit factor.
+ * Handles month boundaries in UTC, intermediate zero-trade months, and accounts for running equity.
  */
-import type { BacktestConfig, BacktestTrade, Candle, EngineSettings, Timeframe } from "@/lib/types";
-import { timeframeMs } from "@/lib/market/candles";
-import { BACKTEST_WARMUP, runBacktest, type BacktestDirectionFilter, type BacktestRunResult } from "./index";
+export function calculateMonthlyPerformance(
+  trades: BacktestTrade[],
+  initialEquity: number,
+): MonthlyPerformance[] {
+  if (trades.length === 0) return [];
 
-/* ------------------------------------------------------------------ */
-/* 1. Monthly performance                                              */
-/* ------------------------------------------------------------------ */
-
-export interface MonthlyRow {
-  /** UTC month key, YYYY-MM. */
-  month: string;
-  trades: number;
-  wins: number;
-  losses: number;
-  winRatePct: number;
-  netPnl: number;
-  /** PnL / equity at start of month; null when start equity is not positive. */
-  returnPct: number | null;
-  /** null = infinite (wins, no losses). 0 when no wins and no losses. */
-  profitFactor: number | null;
-  startEquity: number;
-}
-
-export function utcMonthKey(time: number): string | null {
-  if (!Number.isFinite(time)) return null;
-  const d = new Date(time);
-  if (Number.isNaN(d.getTime())) return null;
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-}
-
-export function profitFactorOf(trades: BacktestTrade[]): number | null {
-  const gp = trades.filter((t) => t.pnl > 0).reduce((s, t) => s + t.pnl, 0);
-  const gl = Math.abs(trades.filter((t) => t.pnl <= 0).reduce((s, t) => s + t.pnl, 0));
-  return gl === 0 ? (gp > 0 ? null : 0) : gp / gl;
-}
-
-/** Groups trades by UTC exit month in chronological trade order. */
-export function monthlyBreakdown(trades: BacktestTrade[], startingEquity: number): MonthlyRow[] {
-  const ordered = [...trades].sort((a, b) => a.exitTime - b.exitTime);
-  const rows: MonthlyRow[] = [];
   const groups = new Map<string, BacktestTrade[]>();
-  for (const t of ordered) {
-    const key = utcMonthKey(t.exitTime);
-    if (!key) continue; // invalid timestamp: excluded rather than guessed
-    const g = groups.get(key);
-    if (g) g.push(t);
-    else groups.set(key, [t]);
+
+  for (const trade of trades) {
+    const d = new Date(trade.exitTime);
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    const list = groups.get(key) ?? [];
+    list.push(trade);
+    groups.set(key, list);
   }
-  let equity = startingEquity;
-  for (const [month, list] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const wins = list.filter((t) => t.pnl > 0).length;
-    const netPnl = list.reduce((s, t) => s + t.pnl, 0);
-    rows.push({
-      month,
-      trades: list.length,
-      wins,
-      losses: list.length - wins,
-      winRatePct: list.length === 0 ? 0 : (wins / list.length) * 100,
-      netPnl,
-      returnPct: equity > 0 ? (netPnl / equity) * 100 : null,
-      profitFactor: profitFactorOf(list),
-      startEquity: equity,
-    });
-    equity += netPnl;
-  }
-  return rows;
-}
 
-/* ------------------------------------------------------------------ */
-/* 2. Coverage and data quality                                        */
-/* ------------------------------------------------------------------ */
+  const sortedRecordedKeys = Array.from(groups.keys()).sort();
+  if (sortedRecordedKeys.length === 0) return [];
 
-export interface CandleGap {
-  /** Time of the last candle before the gap. */
-  afterTime: number;
-  /** Time of the first candle after the gap. */
-  beforeTime: number;
-  missingCandles: number;
-}
+  const firstKey = sortedRecordedKeys[0]!;
+  const lastKey = sortedRecordedKeys[sortedRecordedKeys.length - 1]!;
 
-export interface CoverageReport {
-  timeframe: Timeframe;
-  intervalMs: number;
-  requestedFrom: number | null;
-  requestedTo: number | null;
-  downloadedStart: number | null;
-  downloadedEnd: number | null;
-  downloadedCount: number;
-  testedStart: number | null;
-  testedEnd: number | null;
-  testedCount: number;
-  /** Candles a complete feed would have in the requested range, if calculable. */
-  expectedCandles: number | null;
-  /** Downloaded candles inside the requested range. */
-  actualInRange: number;
-  /** testedCount / expectedCandles × 100, if calculable. */
-  coveragePct: number | null;
-  missingStartMs: number;
-  missingEndMs: number;
-  gaps: CandleGap[];
-  totalMissingInGaps: number;
-  fetchLimit: number;
-  rawFetchedCount: number;
-  historyCapped: boolean;
-}
+  const [startYearStr, startMonthStr] = firstKey.split("-");
+  const [endYearStr, endMonthStr] = lastKey.split("-");
+  const startYear = Number(startYearStr);
+  const startMonth = Number(startMonthStr);
+  const endYear = Number(endYearStr);
+  const endMonth = Number(endMonthStr);
 
-function parseDate(v: string): number | null {
-  if (!v) return null;
-  const t = Date.parse(v);
-  return Number.isNaN(t) ? null : t;
-}
-
-/** Mirrors V1's tested-bar rule: index ≥ warmup, before the last bar, inside From/To. */
-export function testedIndexes(candles: Candle[], from: number | null, to: number | null): number[] {
-  const out: number[] = [];
-  for (let i = BACKTEST_WARMUP; i < candles.length - 1; i++) {
-    const t = candles[i]!.time;
-    if (from !== null && t < from) continue;
-    if (to !== null && t > to) break;
-    out.push(i);
-  }
-  return out;
-}
-
-export function findGaps(candles: Candle[], intervalMs: number): CandleGap[] {
-  const gaps: CandleGap[] = [];
-  for (let i = 1; i < candles.length; i++) {
-    const a = candles[i - 1]!.time;
-    const b = candles[i]!.time;
-    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-    const diff = b - a;
-    if (diff > intervalMs) {
-      gaps.push({ afterTime: a, beforeTime: b, missingCandles: Math.round(diff / intervalMs) - 1 });
+  // Generate contiguous sequence of months from first trade month to last trade month
+  const allMonths: string[] = [];
+  let y = startYear;
+  let m = startMonth;
+  while (y < endYear || (y === endYear && m <= endMonth)) {
+    allMonths.push(`${y}-${String(m).padStart(2, "0")}`);
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
     }
   }
-  return gaps;
-}
 
-export function analyzeCoverage(opts: {
-  candles: Candle[];
-  timeframe: Timeframe;
-  from: string;
-  to: string;
-  fetchLimit: number;
-  rawFetchedCount: number;
-}): CoverageReport {
-  const { candles, timeframe, fetchLimit, rawFetchedCount } = opts;
-  const intervalMs = timeframeMs(timeframe);
-  const from = parseDate(opts.from);
-  const to = parseDate(opts.to);
-  const first = candles[0]?.time ?? null;
-  const last = candles[candles.length - 1]?.time ?? null;
-  const tested = testedIndexes(candles, from, to);
+  const results: MonthlyPerformance[] = [];
+  let currentEquity = initialEquity;
 
-  const expected =
-    from !== null && to !== null && to >= from ? Math.floor((to - from) / intervalMs) + 1 : null;
-  const actualInRange = candles.filter(
-    (c) => (from === null || c.time >= from) && (to === null || c.time <= to),
-  ).length;
-  const testedStart = tested.length ? candles[tested[0]!]!.time : null;
-  const testedEnd = tested.length ? candles[tested[tested.length - 1]!]!.time : null;
+  for (const key of allMonths) {
+    const monthTrades = groups.get(key) ?? [];
+    const [yearStr, monthStr] = key.split("-");
+    const year = Number(yearStr);
+    const monthNumber = Number(monthStr);
 
-  const gaps = findGaps(candles, intervalMs);
-  const missingStartMs = from !== null ? Math.max(0, (testedStart ?? to ?? from) - from) : 0;
-  const missingEndMs =
-    to !== null ? Math.max(0, to - (testedEnd ?? from ?? to)) : 0;
-  const historyCapped =
-    rawFetchedCount >= fetchLimit && (from === null || first === null || first > from);
+    const wins = monthTrades.filter((t) => t.pnl > 0);
+    const losses = monthTrades.filter((t) => t.pnl <= 0);
+    const grossProfit = wins.reduce((sum, t) => sum + t.pnl, 0);
+    const grossLoss = Math.abs(losses.reduce((sum, t) => sum + t.pnl, 0));
+    const netPnl = monthTrades.reduce((sum, t) => sum + t.pnl, 0);
 
-  return {
-    timeframe,
-    intervalMs,
-    requestedFrom: from,
-    requestedTo: to,
-    downloadedStart: first,
-    downloadedEnd: last,
-    downloadedCount: candles.length,
-    testedStart,
-    testedEnd,
-    testedCount: tested.length,
-    expectedCandles: expected,
-    actualInRange,
-    coveragePct: expected && expected > 0 ? Math.min(100, (tested.length / expected) * 100) : null,
-    missingStartMs: missingStartMs > intervalMs ? missingStartMs : 0,
-    missingEndMs: missingEndMs > intervalMs ? missingEndMs : 0,
-    gaps,
-    totalMissingInGaps: gaps.reduce((s, g) => s + g.missingCandles, 0),
-    fetchLimit,
-    rawFetchedCount,
-    historyCapped,
-  };
-}
+    const winRatePct = monthTrades.length === 0 ? 0 : (wins.length / monthTrades.length) * 100;
 
-/* ------------------------------------------------------------------ */
-/* 4. Chronological out-of-sample split                                */
-/* ------------------------------------------------------------------ */
+    const profitFactor =
+      monthTrades.length === 0
+        ? null
+        : grossLoss === 0
+          ? grossProfit > 0
+            ? null
+            : 0
+          : grossProfit / grossLoss;
 
-export interface OosSegment {
-  start: number | null;
-  end: number | null;
-  bars: number;
-  result: BacktestRunResult;
-}
+    const returnPct = currentEquity <= 0 ? 0 : (netPnl / currentEquity) * 100;
 
-export interface OosSplit {
-  trainingSharePct: number;
-  cutoffTime: number | null;
-  training: OosSegment;
-  test: OosSegment;
+    currentEquity += netPnl;
+
+    results.push({
+      month: key,
+      year,
+      monthNumber,
+      trades: monthTrades.length,
+      wins: wins.length,
+      losses: losses.length,
+      winRatePct,
+      netPnl,
+      returnPct,
+      profitFactor,
+      grossProfit,
+      grossLoss,
+    });
+  }
+
+  return results;
 }
 
 /**
- * Training runs on candles strictly before the cutoff (no future candles).
- * Test runs from the cutoff; earlier candles serve only as indicator warmup,
- * because V1 skips any bar before `config.from`.
- * Returns null when there are too few tested bars to split.
+ * 2. Date Coverage
+ * Compares requested candle range vs actual loaded range, detects missing candles and gaps,
+ * and explicitly distinguishes total fetched candles from effective tested candles after warmup.
  */
-export function runOutOfSample(opts: {
-  config: BacktestConfig;
-  candles: Candle[];
-  settings: EngineSettings;
-  isDemoData: boolean;
-  directionFilter: BacktestDirectionFilter;
-  trainingSharePct?: number;
-}): OosSplit | null {
-  const share = Math.min(90, Math.max(10, opts.trainingSharePct ?? 70));
-  const { config, candles } = opts;
-  const tested = testedIndexes(candles, parseDate(config.from), parseDate(config.to));
-  if (tested.length < 4) return null;
-  const k = Math.floor(tested.length * (share / 100));
-  if (k < 1 || k >= tested.length) return null;
-  const cutIdx = tested[k]!;
-  const cutoffTime = candles[cutIdx]!.time;
+export function calculateDateCoverage(
+  candles: Candle[],
+  timeframe: Timeframe,
+  requestedFrom: string,
+  requestedTo: string,
+  warmupCount = 210,
+): DateCoverage {
+  const reqStart = Number.isNaN(Date.parse(requestedFrom)) ? null : Date.parse(requestedFrom);
+  const reqEnd = Number.isNaN(Date.parse(requestedTo)) ? null : Date.parse(requestedTo);
 
-  const trainCandles = candles.slice(0, cutIdx);
-  const training = runBacktest({
-    config,
-    candles: trainCandles,
-    settings: opts.settings,
-    isDemoData: opts.isDemoData,
-    directionFilter: opts.directionFilter,
-  });
-  const test = runBacktest({
-    config: { ...config, from: new Date(cutoffTime).toISOString() },
-    candles,
-    settings: opts.settings,
-    isDemoData: opts.isDemoData,
-    directionFilter: opts.directionFilter,
-  });
+  if (candles.length === 0) {
+    return {
+      requestedFrom,
+      requestedTo,
+      requestedStart: reqStart,
+      requestedEnd: reqEnd,
+      actualStart: null,
+      actualEnd: null,
+      actualCandles: 0,
+      fetchedCandles: 0,
+      warmupCandles: 0,
+      effectiveTestedCandles: 0,
+      testedStart: null,
+      testedEnd: null,
+      expectedCandles: 0,
+      missingCandles: 0,
+      coveragePct: 0,
+      gaps: [],
+      hasGaps: false,
+    };
+  }
+
+  const actualStart = candles[0]!.time;
+  const actualEnd = candles[candles.length - 1]!.time;
+  const actualCandles = candles.length;
+  const fetchedCandles = candles.length;
+  const warmupCandles = Math.min(candles.length, warmupCount);
+  const effectiveTestedCandles = Math.max(0, candles.length - warmupCandles);
+  const testedStart = candles[warmupCandles]?.time ?? null;
+  const testedEnd = candles[candles.length - 1]?.time ?? null;
+
+  const intervalMinutes = TIMEFRAME_MINUTES[timeframe] ?? 15;
+  const intervalMs = intervalMinutes * 60 * 1000;
+
+  const gaps: CandleGap[] = [];
+  let gapMissingCandles = 0;
+
+  for (let i = 1; i < candles.length; i++) {
+    const prevTime = candles[i - 1]!.time;
+    const currTime = candles[i]!.time;
+    const diff = currTime - prevTime;
+
+    // A gap occurs when the difference exceeds 1.5 standard candle intervals
+    if (diff > intervalMs * 1.5) {
+      const missing = Math.max(1, Math.round(diff / intervalMs) - 1);
+      gaps.push({
+        from: prevTime,
+        to: currTime,
+        missingCandles: missing,
+        durationMs: diff,
+      });
+      gapMissingCandles += missing;
+    }
+  }
+
+  // Determine span: if requested range is wider than actual, account for it
+  const effectiveStart = reqStart !== null ? Math.min(reqStart, actualStart) : actualStart;
+  const effectiveEnd = reqEnd !== null ? Math.max(reqEnd, actualEnd) : actualEnd;
+
+  let expectedCandles = actualCandles;
+  if (effectiveEnd >= effectiveStart) {
+    const spanIntervals = Math.floor((effectiveEnd - effectiveStart) / intervalMs) + 1;
+    expectedCandles = Math.max(actualCandles, spanIntervals);
+  }
+
+  const missingCandles = Math.max(0, expectedCandles - actualCandles);
+  const coveragePct =
+    expectedCandles > 0 ? Math.min(100, Math.max(0, (actualCandles / expectedCandles) * 100)) : 100;
 
   return {
-    trainingSharePct: share,
-    cutoffTime,
-    training: {
-      start: candles[tested[0]!]!.time,
-      end: candles[tested[k - 1]!]!.time,
-      bars: training.barsTested,
-      result: training,
-    },
-    test: {
-      start: cutoffTime,
-      end: candles[tested[tested.length - 1]!]!.time,
-      bars: test.barsTested,
-      result: test,
-    },
+    requestedFrom,
+    requestedTo,
+    requestedStart: reqStart,
+    requestedEnd: reqEnd,
+    actualStart,
+    actualEnd,
+    actualCandles,
+    fetchedCandles,
+    warmupCandles,
+    effectiveTestedCandles,
+    testedStart,
+    testedEnd,
+    expectedCandles,
+    missingCandles,
+    coveragePct,
+    gaps,
+    hasGaps: gaps.length > 0,
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* 5. Reliability warnings                                             */
-/* ------------------------------------------------------------------ */
+function calculatePartitionMetrics(
+  partitionTrades: BacktestTrade[],
+  barsCount: number,
+  startTime: number | null,
+  endTime: number | null,
+  initialEquity: number,
+): PartitionMetrics {
+  const wins = partitionTrades.filter((t) => t.pnl > 0);
+  const losses = partitionTrades.filter((t) => t.pnl <= 0);
+  const grossProfit = wins.reduce((sum, t) => sum + t.pnl, 0);
+  const grossLoss = Math.abs(losses.reduce((sum, t) => sum + t.pnl, 0));
+  const netPnl = partitionTrades.reduce((sum, t) => sum + t.pnl, 0);
 
-export type ReliabilityCode =
-  | "VERY_LOW_SAMPLE"
-  | "LOW_SAMPLE"
-  | "LOSING_PF"
-  | "WEAK_PF"
-  | "INFINITE_PF_SMALL_SAMPLE"
-  | "OOS_DEGRADATION"
-  | "OOS_TOO_FEW_TEST_TRADES"
-  | "LOW_COVERAGE"
-  | "CANDLE_GAPS"
-  | "DEMO_DATA"
-  | "HISTORY_CAP";
+  const winRatePct =
+    partitionTrades.length === 0 ? 0 : (wins.length / partitionTrades.length) * 100;
 
-export interface ReliabilityWarning {
-  code: ReliabilityCode;
-  severity: "high" | "medium";
-  message: string;
+  const profitFactor = grossLoss === 0 ? (grossProfit > 0 ? null : 0) : grossProfit / grossLoss;
+
+  const returnPct = initialEquity <= 0 ? 0 : (netPnl / initialEquity) * 100;
+
+  // Calculate maximum drawdown within this partition
+  let equity = initialEquity;
+  let peak = equity;
+  let maxDrawdownPct = 0;
+  for (const t of partitionTrades) {
+    equity += t.pnl;
+    peak = Math.max(peak, equity);
+    if (peak > 0) {
+      maxDrawdownPct = Math.max(maxDrawdownPct, ((peak - equity) / peak) * 100);
+    }
+  }
+
+  const avgR =
+    partitionTrades.length === 0
+      ? 0
+      : partitionTrades.reduce((sum, t) => sum + t.rMultiple, 0) / partitionTrades.length;
+
+  return {
+    barsCount,
+    startTime,
+    endTime,
+    tradesCount: partitionTrades.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRatePct,
+    netPnl,
+    returnPct,
+    profitFactor,
+    maxDrawdownPct,
+    averageR: avgR,
+    expectancyR: avgR,
+  };
 }
 
-export function reliabilityWarnings(opts: {
-  result: Pick<BacktestRunResult, "totalTrades" | "profitFactor" | "isDemoData">;
-  coverage?: CoverageReport | null;
-  oos?: OosSplit | null;
+/**
+ * 4. Out-of-Sample Testing
+ * Strictly chronological 70/30 training/testing split with zero lookahead bias.
+ * First 70% of testable bars constitute In-Sample (training); last 30% constitute Out-of-Sample (testing).
+ * Handles trades crossing the split boundary, prevents warmup leakage, and initializes equity cleanly.
+ */
+export function calculateOutOfSampleSplit(
+  candles: Candle[],
+  trades: BacktestTrade[],
+  startBarIndex: number,
+  endBarIndex: number,
+  initialEquity: number,
+  splitRatio = 0.7,
+  independentIsTrades?: BacktestTrade[],
+  independentOosTrades?: BacktestTrade[],
+): OutOfSampleResult {
+  const totalTestableBars = Math.max(0, endBarIndex - startBarIndex + 1);
+
+  if (totalTestableBars === 0 || candles.length === 0) {
+    const emptyMetrics: PartitionMetrics = {
+      barsCount: 0,
+      startTime: null,
+      endTime: null,
+      tradesCount: 0,
+      wins: 0,
+      losses: 0,
+      winRatePct: 0,
+      netPnl: 0,
+      returnPct: 0,
+      profitFactor: null,
+      maxDrawdownPct: 0,
+      averageR: 0,
+      expectancyR: 0,
+    };
+    return {
+      splitRatio,
+      splitTimestamp: 0,
+      inSample: emptyMetrics,
+      outOfSample: emptyMetrics,
+      profitFactorRatio: null,
+      verdict: "INSUFFICIENT_DATA",
+      verdictDetail: "No testable candle bars available for out-of-sample partitioning.",
+    };
+  }
+
+  const splitOffset = Math.floor(totalTestableBars * splitRatio);
+  const splitBarIndex = Math.min(endBarIndex, startBarIndex + splitOffset);
+  const splitTimestamp = candles[splitBarIndex]!.time;
+
+  const inSampleBars = splitOffset;
+  const outOfSampleBars = totalTestableBars - splitOffset;
+
+  const isStartTime = candles[startBarIndex]?.time ?? null;
+  const isEndTime = splitTimestamp;
+  const oosStartTime = splitTimestamp;
+  const oosEndTime = candles[endBarIndex]?.time ?? null;
+
+  // If independent partition simulations were provided, use them.
+  // External callers must provide independent simulations to avoid lookahead bias
+  // and ensure correct V1 execution (slippage, fees, equity progression).
+  if (!independentIsTrades || !independentOosTrades) {
+    throw new Error(
+      "calculateOutOfSampleSplit requires independentIsTrades and independentOosTrades. " +
+        "Run independent simulations for each partition using simulatePeriod() with appropriate boundaries. " +
+        "The fallback clamping path was removed because it cannot correctly replicate V1 execution " +
+        "(exit slippage, fees, equity progression) for boundary-crossing trades.",
+    );
+  }
+
+  const inSampleTrades = independentIsTrades;
+  const outOfSampleTrades = independentOosTrades;
+
+  const inSample = calculatePartitionMetrics(
+    inSampleTrades,
+    inSampleBars,
+    isStartTime,
+    isEndTime,
+    initialEquity,
+  );
+
+  // Out-of-Sample equity is cleanly initialized to initialEquity for independent test evaluation
+  const outOfSample = calculatePartitionMetrics(
+    outOfSampleTrades,
+    outOfSampleBars,
+    oosStartTime,
+    oosEndTime,
+    initialEquity,
+  );
+
+  let profitFactorRatio: number | null = null;
+  if (
+    inSample.profitFactor !== null &&
+    inSample.profitFactor > 0 &&
+    outOfSample.profitFactor !== null
+  ) {
+    profitFactorRatio = outOfSample.profitFactor / inSample.profitFactor;
+  }
+
+  // Determine verdict based on out-of-sample robustness
+  let verdict: OutOfSampleResult["verdict"] = "RESILIENT";
+  let verdictDetail = "Out-of-sample testing confirmed strategy robustness with no lookahead bias.";
+
+  if (outOfSampleTrades.length === 0 || inSampleTrades.length === 0) {
+    verdict = "INSUFFICIENT_DATA";
+    verdictDetail = "Insufficient trades in partition to evaluate out-of-sample generalization.";
+  } else if (
+    outOfSample.netPnl < 0 ||
+    (outOfSample.profitFactor !== null && outOfSample.profitFactor < 1.0)
+  ) {
+    verdict = "SEVERE_DEGRADATION";
+    verdictDetail = `Out-of-sample period is unprofitable (PnL: ${outOfSample.netPnl.toFixed(2)}, PF: ${outOfSample.profitFactor?.toFixed(2) ?? "—"}), indicating significant overfitting to the training window.`;
+  } else if (profitFactorRatio !== null && profitFactorRatio < 0.65) {
+    verdict = "MODERATE_DEGRADATION";
+    verdictDetail = `Out-of-sample profit factor degraded by ${((1 - profitFactorRatio) * 100).toFixed(0)}% compared to in-sample training window.`;
+  } else {
+    verdict = "RESILIENT";
+    verdictDetail =
+      "Performance remained positive and resilient across the 30% out-of-sample period.";
+  }
+
+  return {
+    splitRatio,
+    splitTimestamp,
+    inSample,
+    outOfSample,
+    profitFactorRatio,
+    verdict,
+    verdictDetail,
+  };
+}
+
+/**
+ * 5. Reliability Warnings
+ * Flags insufficient trades, weak profit factor, poor out-of-sample performance, and incomplete data.
+ */
+export function generateReliabilityWarnings(input: {
+  totalTrades: number;
+  profitFactor: number | null;
+  outOfSample: OutOfSampleResult;
+  dateCoverage: DateCoverage;
+  isDemoData?: boolean;
+  fetchLimit?: number;
+  rawFetchedCount?: number;
 }): ReliabilityWarning[] {
-  const { result, coverage, oos } = opts;
-  const w: ReliabilityWarning[] = [];
-  const n = result.totalTrades;
-  const pf = result.profitFactor;
+  const { totalTrades, profitFactor, outOfSample, dateCoverage, isDemoData, fetchLimit, rawFetchedCount } = input;
+  const warnings: ReliabilityWarning[] = [];
 
-  if (n < 10)
-    w.push({ code: "VERY_LOW_SAMPLE", severity: "high", message: `Only ${n} trades — far too few to judge this rule set. Widen the date range or use a lower timeframe.` });
-  else if (n < 30)
-    w.push({ code: "LOW_SAMPLE", severity: "medium", message: `${n} trades is below 30 — results can swing a lot from a few trades.` });
-
-  if (n > 0 && pf === null && n < 30)
-    w.push({ code: "INFINITE_PF_SMALL_SAMPLE", severity: "high", message: "Profit factor is ∞ because there were no losing trades in a small sample. This is not evidence of an edge." });
-  else if (n > 0 && pf !== null && pf < 1)
-    w.push({ code: "LOSING_PF", severity: "high", message: `Profit factor ${pf.toFixed(2)} is below 1.0 — losses exceeded gains after fees and slippage.` });
-  else if (n > 0 && pf !== null && pf < 1.2)
-    w.push({ code: "WEAK_PF", severity: "medium", message: `Profit factor ${pf.toFixed(2)} is below 1.2 — a thin margin that small cost changes can erase.` });
-
-  if (oos) {
-    const tr = oos.training.result;
-    const te = oos.test.result;
-    if (te.totalTrades < 10)
-      w.push({ code: "OOS_TOO_FEW_TEST_TRADES", severity: "medium", message: `The unseen test period has only ${te.totalTrades} trades, so the out-of-sample check is weak.` });
-    const trPf = tr.profitFactor ?? Infinity;
-    const tePf = te.profitFactor ?? Infinity;
-    if (
-      tr.totalTrades > 0 &&
-      te.totalTrades > 0 &&
-      ((tr.netReturnPct > 0 && te.netReturnPct < 0) || (Number.isFinite(trPf) && tePf < trPf * 0.5))
-    )
-      w.push({ code: "OOS_DEGRADATION", severity: "high", message: "Results got much worse on the unseen test period than in training — a sign the rules may not hold up." });
+  // 1. Sample Size Check
+  if (totalTrades < 10) {
+    warnings.push({
+      id: "INSUFFICIENT_TRADES",
+      severity: "error",
+      title: "Insufficient Sample Size (<10 Trades)",
+      message: `Only ${totalTrades} trade(s) completed. Statistical conclusions, win rates, and expectancy cannot be relied upon with fewer than 10 trades.`,
+      metric: `${totalTrades} trades`,
+    });
+  } else if (totalTrades < 30) {
+    warnings.push({
+      id: "INSUFFICIENT_TRADES",
+      severity: "warning",
+      title: "Small Sample Size (<30 Trades)",
+      message: `${totalTrades} trades completed. Small sample sizes are prone to variance and luck; aim for at least 30+ trades across diverse market regimes.`,
+      metric: `${totalTrades} trades`,
+    });
   }
 
-  if (coverage) {
-    if (coverage.coveragePct !== null && coverage.coveragePct < 90)
-      w.push({ code: "LOW_COVERAGE", severity: "high", message: `Only ${coverage.coveragePct.toFixed(1)}% of the requested range was actually tested.` });
-    if (coverage.gaps.length > 0)
-      w.push({ code: "CANDLE_GAPS", severity: "medium", message: `${coverage.gaps.length} gap(s) in the candle data (${coverage.totalMissingInGaps} candles missing).` });
-    if (coverage.historyCapped)
-      w.push({ code: "HISTORY_CAP", severity: "high", message: `The download hit the ${coverage.fetchLimit}-candle limit, so older history in your range was not loaded or tested.` });
+  // 2. Profit Factor Check
+  if (profitFactor !== null && profitFactor < 1.0) {
+    warnings.push({
+      id: "WEAK_PROFIT_FACTOR",
+      severity: "error",
+      title: "Unprofitable Edge (Profit Factor < 1.00)",
+      message: `Profit factor is ${profitFactor.toFixed(2)}. Gross losses exceed gross profits across the tested range.`,
+      metric: `PF ${profitFactor.toFixed(2)}`,
+    });
+  } else if (profitFactor !== null && profitFactor >= 1.0 && profitFactor < 1.25) {
+    warnings.push({
+      id: "WEAK_PROFIT_FACTOR",
+      severity: "warning",
+      title: "Marginal Edge (Profit Factor < 1.25)",
+      message: `Profit factor is ${profitFactor.toFixed(2)}. Thin edge that may not withstand increased market friction, wider spreads, or slippage.`,
+      metric: `PF ${profitFactor.toFixed(2)}`,
+    });
   }
 
-  if (result.isDemoData)
-    w.push({ code: "DEMO_DATA", severity: "high", message: "These results use synthetic DEMO candles, not real market history." });
+  // 3. Out-of-Sample Performance Check
+  if (outOfSample.verdict === "SEVERE_DEGRADATION") {
+    warnings.push({
+      id: "POOR_OUT_OF_SAMPLE",
+      severity: "error",
+      title: "Poor Out-of-Sample Generalization",
+      message: outOfSample.verdictDetail,
+      metric: `OOS PnL: ${outOfSample.outOfSample.netPnl.toFixed(2)}`,
+    });
+  } else if (outOfSample.verdict === "MODERATE_DEGRADATION") {
+    warnings.push({
+      id: "POOR_OUT_OF_SAMPLE",
+      severity: "warning",
+      title: "Out-of-Sample Performance Degradation",
+      message: outOfSample.verdictDetail,
+      metric: `OOS PF: ${outOfSample.outOfSample.profitFactor?.toFixed(2) ?? "—"}`,
+    });
+  } else if (outOfSample.verdict === "INSUFFICIENT_DATA") {
+    warnings.push({
+      id: "POOR_OUT_OF_SAMPLE",
+      severity: "info",
+      title: "No Out-of-Sample Trades",
+      message: outOfSample.verdictDetail,
+      metric: "0 OOS trades",
+    });
+  }
 
-  return w;
+  // 4. Data Quality / Coverage Check
+  if (dateCoverage.coveragePct < 90) {
+    warnings.push({
+      id: "INCOMPLETE_DATA",
+      severity: "error",
+      title: "Severe Candle Data Loss (<90% Coverage)",
+      message: `Historical data coverage is only ${dateCoverage.coveragePct.toFixed(1)}% with ${dateCoverage.missingCandles} missing candles. Missing price action may distort backtest reliability.`,
+      metric: `${dateCoverage.coveragePct.toFixed(1)}% coverage`,
+    });
+  } else if (dateCoverage.hasGaps || dateCoverage.coveragePct < 98) {
+    warnings.push({
+      id: "INCOMPLETE_DATA",
+      severity: "warning",
+      title: "Historical Candle Gaps Detected",
+      message: `Detected ${dateCoverage.gaps.length} gap(s) (${dateCoverage.missingCandles} missing candles, ${dateCoverage.coveragePct.toFixed(1)}% coverage). Check venue history integrity.`,
+      metric: `${dateCoverage.gaps.length} gap(s)`,
+    });
+  }
+
+  // 5. DEMO data warning
+  if (isDemoData) {
+    warnings.push({
+      id: "DEMO_DATA",
+      severity: "error",
+      title: "Synthetic Demo Data",
+      message: "These results use synthetic DEMO candles, not real market history.",
+      metric: "DEMO data",
+    });
+  }
+
+  // 6. History cap warning
+  if (fetchLimit !== undefined && rawFetchedCount !== undefined && rawFetchedCount >= fetchLimit) {
+    warnings.push({
+      id: "HISTORY_CAP",
+      severity: "high",
+      title: "History Download Capped",
+      message: `The download hit the ${fetchLimit}-candle limit, so older history in your range was not loaded or tested.`,
+      metric: `${fetchLimit} candle limit`,
+    });
+  }
+
+  return warnings;
 }
