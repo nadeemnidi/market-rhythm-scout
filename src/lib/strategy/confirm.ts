@@ -15,7 +15,9 @@ import type { OpenInterestPoint, PremiumIndex } from "@/lib/market/binance-futur
 import type { VenueId } from "@/lib/market/venues";
 import type { Candle, EngineSettings, Timeframe } from "@/lib/types";
 import { DEFAULT_ENGINE_SETTINGS } from "@/lib/types";
+import type { ClockStatus } from "@/lib/market/server-time";
 import { findSetup, type SetupDiagnostics, type Side } from "./smc";
+import { findSwings } from "./structure";
 import { buildTimeframeContext } from "./index";
 
 export type ConfirmedStatus = "CONFIRMED" | "NO_TRADE" | "UNCONFIRMED";
@@ -58,7 +60,12 @@ export interface ConfirmedLevels {
   takeProfit1: number;
   takeProfit2: number;
   riskPerUnit: number;
+  /** Planned R multiple of TP2 (settings.targetsR[1]). */
   riskReward: number;
+  /** Nearest opposing confirmed 15m swing beyond entry (liquidity target). */
+  opposingLevel: number;
+  /** (|opposingLevel - entry|) / risk — reward available before opposing liquidity. */
+  structureRR: number;
 }
 
 export interface ConfirmedEvaluation {
@@ -79,7 +86,18 @@ export interface ConfirmedEvaluation {
 
 export const CONFIRM_THRESHOLDS = {
   premiumMaxAgeMs: 2 * 60_000,
+  /** premiumIndex timestamps more than this ahead of server time are inconsistent. */
+  premiumMaxFutureMs: 5_000,
+  /** Longest Binance funding interval (8h) + grace; nextFundingTime beyond this is inconsistent. */
+  maxFundingHorizonMs: 8 * 3_600_000 + 5 * 60_000,
   oiMaxAgeMs: 15 * 60_000,
+  oiPeriodMs: 5 * 60_000,
+  /** OI history points required (13 × 5m = 1h window). */
+  oiMinPoints: 13,
+  /** Minimum fractional OI increase over the window (0.001 = +0.1%); flat OI does not count. */
+  minOiIncrease: 0.001,
+  /** Max |mark - entry| measured in R (risk units); beyond this the entry is stale. */
+  maxEntryDriftR: 0.25,
   /** |funding| above this against the trade direction blocks the signal. */
   maxAdverseFunding: 0.0005,
   markMaxDeviation: 0.005,
@@ -87,6 +105,117 @@ export const CONFIRM_THRESHOLDS = {
   venueMaxPriceDeviation: 0.01,
   maxRiskAtr: 3,
 } as const;
+
+export type ConfirmThresholds = typeof CONFIRM_THRESHOLDS;
+type Thresholds = { -readonly [K in keyof ConfirmThresholds]: number };
+
+interface CheckOut { pass: boolean; kind: "data" | "condition"; label: string; detail: string; id: string; observedAt?: number | null }
+
+/**
+ * Structural R:R. Opposing liquidity = nearest confirmed 15m swing beyond entry
+ * in the trade direction (LONG: lowest swing high > entry; SHORT: highest swing
+ * low < entry). A swing is confirmed when `lookback` closed candles follow it.
+ *   structureRR = |opposing - entry| / |entry - stop|
+ * Pass iff structureRR >= max(minRiskReward, targetsR[1]) — TP2 must sit at or
+ * before the opposing level and meet the minimum. No opposing swing => data
+ * failure (UNCONFIRMED); never an invented level.
+ */
+export function structuralRiskReward(opts: {
+  candles: Candle[];
+  isLong: boolean;
+  entry: number;
+  stop: number;
+  minRiskReward: number;
+  plannedR: number;
+  lookback?: number;
+}): { pass: boolean; kind: "data" | "condition"; detail: string; opposingLevel: number | null; structureRR: number | null } {
+  const { candles, isLong, entry, stop, minRiskReward, plannedR, lookback = 3 } = opts;
+  const risk = Math.abs(entry - stop);
+  if (!(risk > 0) || !Number.isFinite(entry))
+    return { pass: false, kind: "condition", detail: "invalid risk", opposingLevel: null, structureRR: null };
+  const n = candles.length;
+  const swings = findSwings(candles, lookback).filter((s) => s.index + lookback <= n - 1);
+  const candidates = swings
+    .filter((s) => (isLong ? s.kind === "high" && s.price > entry : s.kind === "low" && s.price < entry))
+    .map((s) => s.price);
+  if (candidates.length === 0)
+    return { pass: false, kind: "data", detail: `no confirmed opposing 15m swing ${isLong ? "above" : "below"} entry`, opposingLevel: null, structureRR: null };
+  const opposing = isLong ? Math.min(...candidates) : Math.max(...candidates);
+  const rr = Math.abs(opposing - entry) / risk;
+  const need = Math.max(minRiskReward, plannedR);
+  return {
+    pass: rr >= need,
+    kind: "condition",
+    detail: `opposing ${opposing.toPrecision(6)}, structure R:R ${rr.toFixed(2)} (need ≥ ${need})`,
+    opposingLevel: opposing,
+    structureRR: rr,
+  };
+}
+
+/**
+ * Mark/funding checks. `lastFundingRate` is Binance's current-period funding
+ * estimate that settles at `nextFundingTime`. Requires: finite values, an
+ * observation time within premiumMaxAgeMs of server time and not in the future,
+ * nextFundingTime in the future but within the max funding interval.
+ */
+export function premiumChecks(opts: {
+  premium: PremiumIndex | null;
+  error?: string | null;
+  now: number;
+  isLong: boolean;
+  entry: number;
+  risk: number;
+  latest5mClose: number;
+  t?: Partial<Thresholds>;
+}): CheckOut[] {
+  const t = { ...CONFIRM_THRESHOLDS, ...opts.t };
+  const { premium: p, now, isLong, entry, risk, latest5mClose } = opts;
+  const out: CheckOut[] = [];
+  const valid = !!p && [p.markPrice, p.lastFundingRate, p.nextFundingTime, p.time].every(Number.isFinite) && p.markPrice > 0;
+  const age = p ? now - p.time : NaN;
+  const fresh = valid && age <= t.premiumMaxAgeMs && age >= -t.premiumMaxFutureMs;
+  out.push({ id: "premium_fresh", kind: "data", label: "Mark price & funding fresh (exchange time)", pass: fresh,
+    detail: !p ? opts.error ?? "unavailable" : !valid ? "invalid mark/funding values" : `observed ${Math.round(age / 1000)}s ago`, observedAt: p?.time ?? null });
+  if (!p || !fresh) return out;
+  const toNext = p.nextFundingTime - now;
+  const fundingOk = toNext > 0 && toNext <= t.maxFundingHorizonMs;
+  out.push({ id: "funding_time", kind: "data", label: "Funding period current (nextFundingTime ahead)", pass: fundingOk,
+    detail: toNext <= 0 ? "nextFundingTime has passed — funding estimate expired" : fundingOk ? `settles in ${Math.round(toNext / 60000)}m` : "nextFundingTime too far ahead (inconsistent)", observedAt: p.nextFundingTime });
+  if (!fundingOk) return out;
+  const adverse = isLong ? p.lastFundingRate > t.maxAdverseFunding : p.lastFundingRate < -t.maxAdverseFunding;
+  out.push({ id: "funding", kind: "condition", label: "Current-period funding estimate not crowded against trade", pass: !adverse, detail: `lastFundingRate ${(p.lastFundingRate * 100).toFixed(4)}%` });
+  const dev5 = Math.abs(p.markPrice - latest5mClose) / latest5mClose;
+  out.push({ id: "mark", kind: "data", label: "Mark price agrees with latest closed 5m close", pass: Number.isFinite(dev5) && dev5 <= t.markMaxDeviation, detail: `mark ${p.markPrice}, 5m close ${latest5mClose}, deviation ${(dev5 * 100).toFixed(2)}%` });
+  const driftR = risk > 0 ? Math.abs(p.markPrice - entry) / risk : Infinity;
+  out.push({ id: "entry_drift", kind: "condition", label: `Mark within ${t.maxEntryDriftR}R of entry (entry not stale)`, pass: driftR <= t.maxEntryDriftR, detail: `drift ${driftR.toFixed(2)}R` });
+  return out;
+}
+
+/** OI checks: valid positive points, exact 5m cadence, fresh newest point, and a real increase. */
+export function oiChecks(opts: { oiHist: OpenInterestPoint[] | null; error?: string | null; now: number; t?: Partial<Thresholds> }): CheckOut[] {
+  const t = { ...CONFIRM_THRESHOLDS, ...opts.t };
+  const oi = opts.oiHist;
+  const out: CheckOut[] = [];
+  if (!oi || oi.length === 0) {
+    out.push({ id: "oi_fresh", kind: "data", label: "Open-interest history fresh", pass: false, detail: opts.error ?? "unavailable" });
+    return out;
+  }
+  const newest = oi[oi.length - 1]!;
+  let problem: string | null = null;
+  if (oi.length < t.oiMinPoints) problem = `only ${oi.length} OI points (<${t.oiMinPoints})`;
+  else if (oi.some((p) => !Number.isFinite(p.openInterest) || p.openInterest <= 0 || !Number.isFinite(p.time))) problem = "zero/invalid OI value";
+  else {
+    for (let i = 1; i < oi.length; i++)
+      if (oi[i]!.time - oi[i - 1]!.time !== t.oiPeriodMs) { problem = "gap or irregular cadence in 5m OI series"; break; }
+  }
+  const age = opts.now - newest.time;
+  if (!problem && (age > t.oiMaxAgeMs || age < -t.premiumMaxFutureMs)) problem = `newest point ${Math.round(age / 60000)}m old`;
+  out.push({ id: "oi_fresh", kind: "data", label: "Open-interest history fresh & complete", pass: !problem, detail: problem ?? `newest point ${Math.round(age / 60000)}m old`, observedAt: newest.time });
+  if (problem) return out;
+  const chg = (newest.openInterest - oi[0]!.openInterest) / oi[0]!.openInterest;
+  out.push({ id: "oi_change", kind: "condition", label: `Open interest rising ≥ ${(t.minOiIncrease * 100).toFixed(2)}%`, pass: chg >= t.minOiIncrease, detail: `${(chg * 100).toFixed(2)}% over ${oi.length} × 5m` });
+  return out;
+}
 
 const PRIMARY_TFS: Timeframe[] = ["5m", "15m", "1h", "4h"];
 
@@ -129,14 +258,20 @@ export function evaluateConfirmed(input: {
   derivatives: DerivativesEvidence | null;
   venues: VenueEvidence[] | null;
   settings?: EngineSettings;
-  now?: number;
+  /** Trusted exchange clock. Missing or not ok => UNCONFIRMED; no local-clock fallback. */
+  clock?: ClockStatus | null;
+  thresholds?: Partial<Thresholds>;
 }): ConfirmedEvaluation {
-  const { symbol, tfs, derivatives, venues, settings = DEFAULT_ENGINE_SETTINGS, now = Date.now() } = input;
+  const { symbol, tfs, derivatives, venues, settings = DEFAULT_ENGINE_SETTINGS, clock = null, thresholds } = input;
   const checks: Check[] = [];
+  const clockOk = !!clock && clock.ok && clock.now !== null;
+  const now = clockOk ? clock.now! : NaN;
   const base: ConfirmedEvaluation = {
     symbol, status: "UNCONFIRMED", direction: null, side: null, stage: "none", checks, levels: null,
-    triggerCandleTime: null, breakLevel: null, lastClose: null, evaluatedAt: now, needsEvidence: false,
+    triggerCandleTime: null, breakLevel: null, lastClose: null, evaluatedAt: clockOk ? now : 0, needsEvidence: false,
   };
+  checks.push({ id: "clock", group: "data", kind: "data", label: "Exchange server time synced", pass: clockOk, detail: clock?.detail ?? "exchange time not synced", observedAt: clock?.syncedAt ?? null });
+  if (!clockOk) return finish(base, checks);
 
   // 1. Primary data freshness
   let dataOk = true;
@@ -218,8 +353,10 @@ export function evaluateConfirmed(input: {
   const risk = Math.abs(entry - stop);
   const riskOk = atrNow !== null && risk > 0 && risk <= CONFIRM_THRESHOLDS.maxRiskAtr * atrNow && (isLong ? stop < entry : stop > entry);
   const rr = settings.targetsR[1];
-  checks.push({ id: "risk", group: "risk", kind: "condition", label: `Invalidation ≤ ${CONFIRM_THRESHOLDS.maxRiskAtr}×ATR, R:R ≥ ${settings.minRiskReward}`, pass: riskOk && rr >= settings.minRiskReward, detail: `risk ${risk.toPrecision(4)}, ATR ${atrNow?.toPrecision(4) ?? "n/a"}, TP2 R:R ${rr}` });
-  if (riskOk) {
+  checks.push({ id: "risk", group: "risk", kind: "condition", label: `Invalidation ≤ ${CONFIRM_THRESHOLDS.maxRiskAtr}×ATR`, pass: riskOk, detail: `risk ${risk.toPrecision(4)}, ATR ${atrNow?.toPrecision(4) ?? "n/a"}` });
+  const srr = structuralRiskReward({ candles: c15, isLong, entry, stop, minRiskReward: settings.minRiskReward, plannedR: rr });
+  checks.push({ id: "rr_structure", group: "risk", kind: srr.kind, label: `R:R to opposing liquidity ≥ ${Math.max(settings.minRiskReward, rr)}`, pass: srr.pass, detail: srr.detail });
+  if (riskOk && srr.opposingLevel !== null && srr.structureRR !== null) {
     const dir = isLong ? 1 : -1;
     base.levels = {
       entry,
@@ -229,6 +366,8 @@ export function evaluateConfirmed(input: {
       takeProfit2: entry + dir * risk * rr,
       riskPerUnit: risk,
       riskReward: rr,
+      opposingLevel: srr.opposingLevel,
+      structureRR: srr.structureRR,
     };
   }
 
@@ -239,23 +378,10 @@ export function evaluateConfirmed(input: {
   if (!derivatives) {
     checks.push({ id: "derivs", group: "derivatives", kind: "data", label: "Binance mark/funding/OI", pass: false, detail: "not fetched yet" });
   } else {
-    const p = derivatives.premium;
-    const pFresh = !!p && now - p.time <= CONFIRM_THRESHOLDS.premiumMaxAgeMs;
-    checks.push({ id: "premium_fresh", group: "derivatives", kind: "data", label: "Mark price & funding fresh", pass: pFresh, detail: p ? `observed ${Math.round((now - p.time) / 1000)}s ago` : derivatives.premiumError ?? "unavailable", observedAt: p?.time ?? null });
-    if (p && pFresh) {
-      const adverse = isLong ? p.lastFundingRate > CONFIRM_THRESHOLDS.maxAdverseFunding : p.lastFundingRate < -CONFIRM_THRESHOLDS.maxAdverseFunding;
-      checks.push({ id: "funding", group: "derivatives", kind: "condition", label: "Funding not crowded against trade", pass: !adverse, detail: `funding ${(p.lastFundingRate * 100).toFixed(4)}%` });
-      const dev = Math.abs(p.markPrice - entry) / entry;
-      checks.push({ id: "mark", group: "derivatives", kind: "data", label: "Mark price agrees with last close", pass: dev <= CONFIRM_THRESHOLDS.markMaxDeviation, detail: `mark ${p.markPrice}, deviation ${(dev * 100).toFixed(2)}%` });
-    }
-    const oi = derivatives.oiHist;
-    const newest = oi && oi.length >= 2 ? oi[oi.length - 1]! : null;
-    const oiFresh = !!newest && now - newest.time <= CONFIRM_THRESHOLDS.oiMaxAgeMs;
-    checks.push({ id: "oi_fresh", group: "derivatives", kind: "data", label: "Open-interest history fresh", pass: oiFresh, detail: newest ? `newest point ${Math.round((now - newest.time) / 60000)}m old` : derivatives.oiError ?? "unavailable", observedAt: newest?.time ?? null });
-    if (oi && newest && oiFresh) {
-      const chg = (newest.openInterest - oi[0]!.openInterest) / oi[0]!.openInterest;
-      checks.push({ id: "oi_change", group: "derivatives", kind: "condition", label: "Open interest not falling (participation)", pass: chg >= 0, detail: `${(chg * 100).toFixed(2)}% over ${oi.length} × 5m` });
-    }
+    const latest5 = c5[c5.length - 1]!.close;
+    for (const c of premiumChecks({ premium: derivatives.premium, error: derivatives.premiumError, now, isLong, entry, risk, latest5mClose: latest5, t: thresholds }))
+      checks.push({ ...c, group: "derivatives" });
+    for (const c of oiChecks({ oiHist: derivatives.oiHist, error: derivatives.oiError, now, t: thresholds })) checks.push({ ...c, group: "derivatives" });
   }
 
   // 5. Cross-exchange
