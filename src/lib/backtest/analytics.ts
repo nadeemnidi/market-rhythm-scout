@@ -514,7 +514,7 @@ export function generateReliabilityWarnings(input: {
   if (fetchLimit !== undefined && rawFetchedCount !== undefined && rawFetchedCount >= fetchLimit) {
     warnings.push({
       id: "HISTORY_CAP",
-      severity: "high",
+      severity: "error",
       title: "History Download Capped",
       message: `The download hit the ${fetchLimit}-candle limit, so older history in your range was not loaded or tested.`,
       metric: `${fetchLimit} candle limit`,

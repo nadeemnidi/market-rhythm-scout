@@ -106,7 +106,7 @@ export interface OutOfSampleResult {
 export type ReliabilityWarningSeverity = "error" | "warning" | "info";
 
 export type ReliabilityWarningId =
-  "INSUFFICIENT_TRADES" | "WEAK_PROFIT_FACTOR" | "POOR_OUT_OF_SAMPLE" | "INCOMPLETE_DATA";
+  "INSUFFICIENT_TRADES" | "WEAK_PROFIT_FACTOR" | "POOR_OUT_OF_SAMPLE" | "INCOMPLETE_DATA" | "DEMO_DATA" | "HISTORY_CAP";
 
 export interface ReliabilityWarning {
   id: ReliabilityWarningId;
