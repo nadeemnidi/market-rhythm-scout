@@ -29,6 +29,7 @@ import {
   type BybitInstrument,
   type OkxInstrument,
 } from "@/lib/market/venues";
+import { syncExchangeClock } from "@/lib/market/server-time";
 import { evaluateConfirmed, type ConfirmedEvaluation, type TfInput, type VenueEvidence } from "@/lib/strategy/confirm";
 import type { EngineSettings, Timeframe } from "@/lib/types";
 
@@ -86,11 +87,13 @@ async function venueEvidence(sym: FuturesSymbol, shared: SharedEvidence, now: nu
 }
 
 export async function scanSymbol(sym: FuturesSymbol, shared: SharedEvidence, settings: EngineSettings): Promise<ConfirmedEvaluation> {
-  const now = Date.now();
+  const clock = await syncExchangeClock();
+  // No local-clock fallback: when clock is not ok, NaN makes closedOnly keep nothing and the gate fails closed.
+  const now = clock.ok && clock.now !== null ? clock.now : Number.NaN;
   const tfList: Timeframe[] = ["5m", "15m", "1h", "4h"];
   const loaded = await Promise.all(tfList.map((tf) => loadTf(sym.symbol, tf, now)));
   const tfs = Object.fromEntries(tfList.map((tf, i) => [tf, loaded[i]!])) as Record<Timeframe, TfInput>;
-  const first = evaluateConfirmed({ symbol: sym.symbol, tfs, derivatives: null, venues: null, settings, now });
+  const first = evaluateConfirmed({ symbol: sym.symbol, tfs, derivatives: null, venues: null, settings, clock });
   if (!first.needsEvidence) return first;
 
   let oiHist = null;
@@ -107,7 +110,7 @@ export async function scanSymbol(sym: FuturesSymbol, shared: SharedEvidence, set
     derivatives: { premium: shared.premium?.get(sym.symbol) ?? null, premiumError: shared.premiumError, oiHist, oiError },
     venues,
     settings,
-    now: Date.now(),
+    clock: await syncExchangeClock(),
   });
 }
 
