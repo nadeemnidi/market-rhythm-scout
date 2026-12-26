@@ -21,6 +21,6 @@
 - [x] Add public historical downloader for Binance 5m/15m/1h/4h candles, mark-price/funding, OI, and OKX/Bybit 15m history; enforce point-in-time filtering
 - [x] Wire CONFIRMED replay into Backtest UI with BOTH/LONG/SHORT comparison and missing-evidence warnings
 - [x] Validate downloader + UI branch with GitHub Actions: typecheck, tests, production build all passed
-- [ ] Smoke-test public exchange endpoints in a browser session and verify real-data coverage for multiple symbols
-- [ ] Add funding cashflows to historical PnL (funding currently filters signals only)
+- [ ] Smoke-test public exchange endpoints in a connected browser session and verify real-data coverage for multiple symbols (browser extension was unavailable during this pass)
+- [x] Include historical funding cashflows in replay PnL using Binance settlement markPrice; exclude exit-candle settlements where intrabar position state is ambiguous
 - [ ] 24/7 scheduled scanner: blocked until a persistent backend, cron, and durable event store are connected
