@@ -37,8 +37,15 @@ export interface HistoricalVenueSeries {
   candles: Candle[];
   error?: string | null;
 }
+export interface HistoricalFundingPayment {
+  time: number;
+  rate: number;
+  markPrice: number;
+}
+
 export interface HistoricalEvidenceSeries {
   premium: PremiumIndex[];
+  fundingEvents?: HistoricalFundingPayment[];
   openInterest: OpenInterestPoint[];
   venues: HistoricalVenueSeries[];
   premiumError?: string | null;
@@ -92,6 +99,7 @@ export interface ConfirmedReplayTrade {
   quantity: number;
   pnl: number;
   fees: number;
+  fundingPnl: number;
   reason: "stop" | "target" | "timeout";
   triggerCandleTime: number;
 }
@@ -106,6 +114,7 @@ export interface ConfirmedReplayResult {
   profitFactor: number | null;
   maxDrawdownPct: number;
   endingEquity: number;
+  totalFundingPnl: number;
   barsEvaluated: number;
   confirmedCandidates: number;
   noTradeBars: number;
@@ -123,14 +132,41 @@ function allowed(direction: "LONG" | "SHORT", filter: ConfirmedReplayDirection):
     (filter === "SHORT_ONLY" && direction === "SHORT");
 }
 
+/** Funding cashflows for settlements definitely inside the holding window.
+ * The exit candle is excluded because OHLC replay cannot know whether the
+ * position was still open at a funding timestamp inside that candle.
+ */
+export function calculateFundingCashflows(input: {
+  direction: "LONG" | "SHORT";
+  quantity: number;
+  entryTime: number;
+  exitCandleTime: number;
+  fundingEvents: HistoricalFundingPayment[];
+}): number {
+  const side = input.direction === "LONG" ? -1 : 1;
+  return input.fundingEvents.reduce((sum, event) => {
+    if (
+      event.time > input.entryTime &&
+      event.time < input.exitCandleTime &&
+      Number.isFinite(event.rate) &&
+      Number.isFinite(event.markPrice) &&
+      event.markPrice > 0
+    ) {
+      return sum + side * input.quantity * event.markPrice * event.rate;
+    }
+    return sum;
+  }, 0);
+}
+
 /** Replays the live confirmation gate on each closed 15m candle. */
 export function runConfirmedReplay(input: {
   config: ConfirmedReplayConfig;
   candles: Record<Timeframe, Candle[]>;
   evidenceAt: HistoricalEvidenceAt;
+  fundingEvents?: HistoricalFundingPayment[];
   settings?: EngineSettings;
 }): ConfirmedReplayResult {
-  const { config, candles, evidenceAt, settings = DEFAULT_ENGINE_SETTINGS } = input;
+  const { config, candles, evidenceAt, fundingEvents = [], settings = DEFAULT_ENGINE_SETTINGS } = input;
   const directionFilter = config.direction ?? "BOTH";
   const m15 = candles["15m"];
   const trades: ConfirmedReplayTrade[] = [];
@@ -139,7 +175,7 @@ export function runConfirmedReplay(input: {
     "Historical funding, open-interest and independent-venue evidence must be supplied as-of each decision time.",
     "When historical evidence is missing, the gate fails closed; no current values are substituted.",
     "If stop and target are both touched in one candle, stop is assumed first (conservative ordering).",
-    "Funding payments are not included in PnL; historical funding is used only as a signal filter.",
+    "Funding cashflows use Binance settlement markPrice and are included only for settlements strictly between entry and the exit candle; the exit candle is excluded because intrabar position state is unknowable.",
   ];
   let equity = config.startingEquity;
   let peak = equity;
@@ -215,11 +251,15 @@ export function runConfirmedReplay(input: {
     const slippedExit = exit * (1 - dir * config.slippagePctPerSide / 100);
     const gross = (slippedExit - entry) * dir * quantity;
     const fees = (entry + slippedExit) * quantity * config.feePctPerSide / 100;
-    const pnl = gross - fees;
+    const fundingPnl = calculateFundingCashflows({
+      direction: evaluation.direction, quantity, entryTime: next.time,
+      exitCandleTime: m15[exitIndex]!.time, fundingEvents,
+    });
+    const pnl = gross - fees + fundingPnl;
     equity += pnl;
     trades.push({
       direction: evaluation.direction, entryTime: next.time, exitTime: m15[exitIndex]!.time,
-      entry, exit: slippedExit, stopLoss: stop, takeProfit: target, quantity, pnl, fees,
+      entry, exit: slippedExit, stopLoss: stop, takeProfit: target, quantity, pnl, fees, fundingPnl,
       reason, triggerCandleTime: evaluation.triggerCandleTime ?? asOf,
     });
     nextAvailableIndex = exitIndex + 1;
@@ -236,7 +276,9 @@ export function runConfirmedReplay(input: {
     winRatePct: trades.length ? wins.length / trades.length * 100 : 0,
     netReturnPct: config.startingEquity ? (equity - config.startingEquity) / config.startingEquity * 100 : 0,
     profitFactor: grossLoss ? grossProfit / grossLoss : grossProfit > 0 ? null : 0,
-    maxDrawdownPct, endingEquity: equity, barsEvaluated, confirmedCandidates,
+    maxDrawdownPct, endingEquity: equity,
+    totalFundingPnl: trades.reduce((sum, trade) => sum + trade.fundingPnl, 0),
+    barsEvaluated, confirmedCandidates,
     noTradeBars, unconfirmedBars, evidenceMissingBars,
     dataStart: m15[0]?.time ?? null, dataEnd: m15[m15.length - 1]?.time ?? null,
     limitations,
