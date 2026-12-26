@@ -4,7 +4,7 @@ import { filterUsdtPerpetuals, parseKlines } from "@/lib/market/binance-futures"
 import { closedOnly, feedHealth, timeframeMs } from "@/lib/market/candles";
 import { RateLimitedError, RequestScheduler } from "@/lib/market/scheduler";
 import { mapToBybit, mapToOkx, parseOkxCandles } from "@/lib/market/venues";
-import { evaluateConfirmed, venueConfirms, type ConfirmedEvaluation, type TfInput } from "@/lib/strategy/confirm";
+import { evaluateConfirmed, finish, venueConfirms, type ConfirmedEvaluation, type TfInput } from "@/lib/strategy/confirm";
 import {
   detectFvgs,
   detectRetest,
@@ -122,6 +122,20 @@ describe("confirmed gate", () => {
 
 describe("cross-exchange", () => {
   const live = { state: "LIVE" as const, lastClosedAt: 1, ageMs: 0, detail: "" };
+  it("requires at least one venue, not every optional venue adapter", () => {
+    const base: ConfirmedEvaluation = {
+      symbol: "BTCUSDT", status: "UNCONFIRMED", direction: null, side: "bull",
+      stage: "complete", checks: [], levels: null, triggerCandleTime: 1,
+      breakLevel: 100, lastClose: 101, evaluatedAt: 1, needsEvidence: false,
+    };
+    const optionalVenueChecks = [
+      { id: "venue_okx", group: "venue" as const, kind: "data" as const, label: "OKX optional", pass: false, detail: "unavailable" },
+      { id: "venue_bybit", group: "venue" as const, kind: "data" as const, label: "Bybit optional", pass: true, detail: "confirmed" },
+      { id: "venue_any", group: "venue" as const, kind: "data" as const, label: "At least one venue", pass: true, detail: "confirmed" },
+    ];
+    expect(finish(base, optionalVenueChecks, true).status).toBe("CONFIRMED");
+    expect(finish(base, optionalVenueChecks.map((c) => c.id === "venue_any" ? { ...c, pass: false } : c), true).status).toBe("UNCONFIRMED");
+  });
   const bin = k(1000, 100, 102, 99, 101);
   it("mismatched candle time, price or structure is not confirmation", () => {
     expect(venueConfirms({ venue: "okx", instrument: "X", candles: [k(900, 100, 102, 99, 101)], health: live }, "bull", 100, bin).pass).toBe(false);

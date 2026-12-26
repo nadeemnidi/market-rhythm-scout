@@ -278,8 +278,13 @@ function rank(d: SetupDiagnostics): number {
   return ["none", "sweep", "displacement", "break", "retest", "complete"].indexOf(d.stage);
 }
 
-function finish(base: ConfirmedEvaluation, checks: Check[], full = false): ConfirmedEvaluation {
-  if (!checks.filter((c) => c.group === "data").every((c) => c.pass)) {
+export function finish(base: ConfirmedEvaluation, checks: Check[], full = false): ConfirmedEvaluation {
+  // Individual venue adapters are optional: only the aggregate venue_any
+  // requirement gates confirmation. One healthy independent venue is enough.
+  const requiredData = checks.filter(
+    (c) => c.group !== "venue" || c.id === "venue_any",
+  );
+  if (!requiredData.filter((c) => c.kind === "data").every((c) => c.pass)) {
     base.status = "UNCONFIRMED";
     return base;
   }
