@@ -7,7 +7,7 @@
 - [x] F Confirmed-signal output in scanner/detail
 - [x] G Browser alerts only for new confirmed; Telegram NOT CONNECTED
 - [x] H Disabled CoinGlass/Coinalyze adapters, source health labels
-- [ ] I Tests + verify (CI added; execution still pending)
+- [x] I Tests + verify (latest GitHub Actions run passed typecheck, tests and production build)
 - [ ] Later: server sender for Telegram, CoinGlass/Coinalyze keys, TradingView webhook (needs Cloud + secret), 24/7 worker (VPS)
 
 # Safety and live-validation pass
@@ -19,5 +19,5 @@
 - [x] Add regression coverage for one-venue success and zero-venue failure
 - [x] Add a CONFIRMED-only replay engine that calls the same evaluateConfirmed() gate on closed 5m/15m/1h/4h candles; missing historical evidence fails closed
 - [ ] Supply point-in-time historical funding/OI/OKX/Bybit evidence and wire the replay engine into the Backtest UI
-- [ ] Validate replay with typecheck, tests and production build (GitHub Actions run not yet visible)
+- [x] Validate current branch with typecheck, tests and production build (GitHub Actions passed; replay UI/data-provider integration remains pending)
 - [ ] 24/7 scheduled scanner: blocked until a persistent backend, cron, and durable event store are connected
