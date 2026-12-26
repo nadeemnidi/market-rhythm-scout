@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runConfirmedReplay } from "@/lib/backtest/confirmed-replay";
+import { createHistoricalEvidenceLookup, runConfirmedReplay } from "@/lib/backtest/confirmed-replay";
 import type { Candle } from "@/lib/types";
 
 function candles(count: number, step: number): Candle[] {
