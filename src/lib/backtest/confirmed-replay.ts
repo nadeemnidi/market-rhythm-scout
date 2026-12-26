@@ -52,10 +52,16 @@ export interface HistoricalEvidenceSeries {
  */
 export function createHistoricalEvidenceLookup(series: HistoricalEvidenceSeries): HistoricalEvidenceAt {
   return (asOf) => {
-    const premium = series.premium.filter((point) => point.time <= asOf).at(-1) ?? null;
-    const oiHist = series.openInterest.filter((point) => point.time <= asOf);
+    const premium = series.premium
+      .filter((point) => point.time <= asOf)
+      .reduce<PremiumIndex | null>((latest, point) => !latest || point.time > latest.time ? point : latest, null);
+    const oiHist = series.openInterest
+      .filter((point) => point.time <= asOf)
+      .sort((a, b) => a.time - b.time);
     const venues: VenueEvidence[] = series.venues.map((venue) => {
-      const closed = venue.candles.filter((candle) => candleCloseTime(candle, "15m") < asOf);
+      const closed = venue.candles
+        .filter((candle) => candleCloseTime(candle, "15m") < asOf)
+        .sort((a, b) => a.time - b.time);
       return {
         venue: venue.venue,
         instrument: venue.instrument,
