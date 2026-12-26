@@ -190,12 +190,14 @@ export async function downloadConfirmedHistoricalDataset(input: {
   const to = Math.min(input.to, Date.now());
   const requestedFrom = input.from;
   const from = Math.max(requestedFrom, to - MAX_RANGE);
-  const candleFrom = Math.max(0, from - 10 * DAY);\n  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to)
+  const candleFrom = Math.max(0, from - 10 * DAY);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to)
     throw new Error("Invalid historical date range");
   if (!/^[A-Z0-9]{3,30}USDT$/.test(symbol))
     throw new Error("Only Binance USDT perpetual symbols are supported");
 
-  const warnings: string[] = [];\n  if (from > requestedFrom) warnings.push("Requested date range exceeded 30 days; replay start was limited to the latest 30 days because public Binance OI history is short-retention.");
+  const warnings: string[] = [];
+  if (from > requestedFrom) warnings.push("Requested date range exceeded 30 days; replay start was limited to the latest 30 days because public Binance OI history is short-retention.");
   const candleEntries = await Promise.all(TF_LIST.map(async (tf) => {
     try { return [tf, await fetchBinanceKlineRange(symbol, tf, candleFrom, to)] as const; }
     catch (error) {
