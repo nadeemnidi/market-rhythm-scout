@@ -17,5 +17,7 @@
 - [ ] Verify typecheck, all tests, production build, and every notification call site
 - [x] Fix cross-exchange gate: one healthy independent venue is sufficient; optional adapter failure no longer blocks a valid peer
 - [x] Add regression coverage for one-venue success and zero-venue failure
-- [ ] Build a multi-timeframe historical replay of the CONFIRMED-only strategy; legacy score-based backtest is explicitly labelled as non-equivalent
+- [x] Add a CONFIRMED-only replay engine that calls the same evaluateConfirmed() gate on closed 5m/15m/1h/4h candles; missing historical evidence fails closed
+- [ ] Supply point-in-time historical funding/OI/OKX/Bybit evidence and wire the replay engine into the Backtest UI
+- [ ] Validate replay with typecheck, tests and production build (GitHub Actions run not yet visible)
 - [ ] 24/7 scheduled scanner: blocked until a persistent backend, cron, and durable event store are connected
