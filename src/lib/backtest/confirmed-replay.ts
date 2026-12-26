@@ -139,6 +139,7 @@ export function runConfirmedReplay(input: {
     "Historical funding, open-interest and independent-venue evidence must be supplied as-of each decision time.",
     "When historical evidence is missing, the gate fails closed; no current values are substituted.",
     "If stop and target are both touched in one candle, stop is assumed first (conservative ordering).",
+    "Funding payments are not included in PnL; historical funding is used only as a signal filter.",
   ];
   let equity = config.startingEquity;
   let peak = equity;
@@ -201,7 +202,7 @@ export function runConfirmedReplay(input: {
     let exit = entry;
     let exitIndex = -1;
     let reason: ConfirmedReplayTrade["reason"] = "timeout";
-    const end = Math.min(m15.length - 1, i + 1 + config.maxBarsInTrade);
+    const end = Math.min(m15.length - 1, i + config.maxBarsInTrade);
     for (let j = i + 1; j <= end; j++) {
       const c = m15[j]!;
       const stopHit = dir === 1 ? c.low <= stop : c.high >= stop;
