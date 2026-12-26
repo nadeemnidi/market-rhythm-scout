@@ -97,7 +97,7 @@ function BacktestPage() {
   const [slippagePct, setSlippagePct] = useState("0.02");
   const [minScore, setMinScore] = useState(String(settings.minScore));
   const [riskPerTradePct, setRiskPerTradePct] = useState("1");
-  const [startingEquity, setStartingEquity] = useState("10000");
+  const [startingEquity, setStartingEquity] = useState("100");
   const [selectedDirection, setSelectedDirection] = useState<BacktestDirectionFilter>("BOTH");
 
   const [running, setRunning] = useState(false);
@@ -139,7 +139,7 @@ function BacktestPage() {
         slippagePct: Number(slippagePct) || 0,
         minScore: Number(minScore) || 0,
         riskPerTradePct: Number(riskPerTradePct) || 1,
-        startingEquity: Number(startingEquity) || 10000,
+        startingEquity: Number(startingEquity) || 100,
       };
 
       // All three runs receive the same candles, config and settings.
