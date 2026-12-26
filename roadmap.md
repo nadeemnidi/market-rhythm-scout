@@ -24,3 +24,6 @@
 - [ ] Smoke-test public exchange endpoints in a connected browser session and verify real-data coverage for multiple symbols (browser extension was unavailable during this pass)
 - [x] Include historical funding cashflows in replay PnL using Binance settlement markPrice; exclude exit-candle settlements where intrabar position state is ambiguous
 - [ ] 24/7 scheduled scanner: blocked until a persistent backend, cron, and durable event store are connected
+
+- [x] Add an automated 3-symbol live-data replay smoke script and a separate non-blocking CI job. Hosted-runner test: OKX history responds (287 15m candles per 3-day window), but Binance's primary USD-M host returns HTTP 451 and alternate hosts return HTTP 202 with JSON null; Bybit returns HTTP 403. The downloader rejects null payloads, reports host failures, and keeps missing inputs fail-closed.
+- [ ] Complete a real Binance-backed replay from a browser/network permitted to access Binance USD-M API. Hosted CI cannot supply Binance candles/funding/mark/OI, so no performance result is claimed.
