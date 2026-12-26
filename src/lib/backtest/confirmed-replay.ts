@@ -74,7 +74,7 @@ export function createHistoricalEvidenceLookup(series: HistoricalEvidenceSeries)
       derivatives: {
         premium,
         premiumError: premium ? null : series.premiumError ?? "no historical premium/funding observation at or before decision time",
-        oiHist: oiHist.length ? oiHist : null,
+        oiHist: oiHist.length ? oiHist.slice(-13) : null,
         oiError: oiHist.length ? null : series.openInterestError ?? "no historical open-interest observation at or before decision time",
       },
       venues,
@@ -174,7 +174,10 @@ export function runConfirmedReplay(input: {
     barsEvaluated++;
     if (evaluation.status === "UNCONFIRMED") {
       unconfirmedBars++;
-      if (!evidence.derivatives || !evidence.venues) evidenceMissingBars++;
+      if (evaluation.checks.some((check) =>
+        check.kind === "data" && !check.pass &&
+        (check.group === "derivatives" || check.group === "venue")
+      )) evidenceMissingBars++;
       continue;
     }
     if (evaluation.status !== "CONFIRMED" || !evaluation.direction || !evaluation.levels) {
