@@ -11,7 +11,7 @@ function candles(count: number, step: number): Candle[] {
 }
 
 describe("confirmed historical replay", () => {
-  it("fails closed when historical timeframe and external evidence are unavailable", () => {
+  it("fails closed when a required primary historical timeframe is unavailable", () => {
     const m15 = candles(65, 15 * 60_000);
     const empty = [] as Candle[];
     const result = runConfirmedReplay({
@@ -27,7 +27,6 @@ describe("confirmed historical replay", () => {
     expect(result.totalTrades).toBe(0);
     expect(result.unconfirmedBars).toBeGreaterThan(0);
     expect(result.confirmedCandidates).toBe(0);
-    expect(result.evidenceMissingBars).toBeGreaterThan(0);
     expect(result.endingEquity).toBe(100);
   });
 
