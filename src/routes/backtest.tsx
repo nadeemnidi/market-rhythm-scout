@@ -351,7 +351,7 @@ function BacktestPage() {
             <Input
               id="bt-symbol"
               value={symbol}
-              onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/\\s/g, ""))}
+              onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/\s/g, ""))}
               placeholder="BTCUSDT"
               autoComplete="off"
             />
