@@ -6,6 +6,8 @@
  * fails closed and is counted as UNCONFIRMED.
  */
 import { candleCloseTime, feedHealth } from "@/lib/market/candles";
+import type { OpenInterestPoint, PremiumIndex } from "@/lib/market/binance-futures";
+import type { VenueId } from "@/lib/market/venues";
 import { evaluateConfirmed, type DerivativesEvidence, type VenueEvidence } from "@/lib/strategy/confirm";
 import type { Candle, EngineSettings, Timeframe } from "@/lib/types";
 import { DEFAULT_ENGINE_SETTINGS } from "@/lib/types";
@@ -28,6 +30,51 @@ export interface HistoricalEvidence {
 }
 /** Return only evidence actually observable at this epoch-ms decision time. */
 export type HistoricalEvidenceAt = (asOf: number) => HistoricalEvidence;
+
+export interface HistoricalVenueSeries {
+  venue: VenueId;
+  instrument: string | null;
+  candles: Candle[];
+  error?: string | null;
+}
+export interface HistoricalEvidenceSeries {
+  premium: PremiumIndex[];
+  openInterest: OpenInterestPoint[];
+  venues: HistoricalVenueSeries[];
+  premiumError?: string | null;
+  openInterestError?: string | null;
+}
+
+/**
+ * Build a point-in-time evidence selector from downloaded historical series.
+ * Every returned item is filtered to timestamps at or before asOf; future
+ * records are never visible to the replay evaluator.
+ */
+export function createHistoricalEvidenceLookup(series: HistoricalEvidenceSeries): HistoricalEvidenceAt {
+  return (asOf) => {
+    const premium = series.premium.filter((point) => point.time <= asOf).at(-1) ?? null;
+    const oiHist = series.openInterest.filter((point) => point.time <= asOf);
+    const venues: VenueEvidence[] = series.venues.map((venue) => {
+      const closed = venue.candles.filter((candle) => candleCloseTime(candle, "15m") < asOf);
+      return {
+        venue: venue.venue,
+        instrument: venue.instrument,
+        candles: closed,
+        health: feedHealth({ candles: closed, tf: "15m", now: asOf, minCandles: 30 }),
+        error: venue.error ?? null,
+      };
+    });
+    return {
+      derivatives: {
+        premium,
+        premiumError: premium ? null : series.premiumError ?? "no historical premium/funding observation at or before decision time",
+        oiHist: oiHist.length ? oiHist : null,
+        oiError: oiHist.length ? null : series.openInterestError ?? "no historical open-interest observation at or before decision time",
+      },
+      venues,
+    };
+  };
+}
 export interface ConfirmedReplayTrade {
   direction: "LONG" | "SHORT";
   entryTime: number;
