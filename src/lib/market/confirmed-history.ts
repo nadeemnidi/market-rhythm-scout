@@ -24,6 +24,7 @@ import {
   createHistoricalEvidenceLookup,
   type HistoricalEvidenceAt,
   type HistoricalEvidenceSeries,
+  type HistoricalFundingPayment,
   type HistoricalVenueSeries,
 } from "@/lib/backtest/confirmed-replay";
 
@@ -71,15 +72,17 @@ async function fetchBinanceKlineRange(
   return sortedUnique(rows).filter((c) => c.time >= from && c.time <= to);
 }
 
-interface FundingRow { symbol: string; fundingRate: string; fundingTime: number }
-async function fetchFundingRange(symbol: string, from: number, to: number) {
-  const rows: { time: number; rate: number }[] = [];
+interface FundingRow { symbol: string; fundingRate: string; fundingTime: number; markPrice: string }
+async function fetchFundingRange(symbol: string, from: number, to: number): Promise<HistoricalFundingPayment[]> {
+  const rows: HistoricalFundingPayment[] = [];
   let cursor = from;
   for (let page = 0; page < 10 && cursor <= to; page++) {
     const url = `${FAPI_BASE}/fapi/v1/fundingRate?symbol=${encodeURIComponent(symbol)}&startTime=${cursor}&endTime=${to}&limit=1000`;
     const batch = await getJson<FundingRow[]>(url, binanceScheduler);
     if (!batch.length) break;
-    rows.push(...batch.map((r) => ({ time: Number(r.fundingTime), rate: Number(r.fundingRate) })));
+    rows.push(...batch.map((r) => ({
+      time: Number(r.fundingTime), rate: Number(r.fundingRate), markPrice: Number(r.markPrice),
+    })));
     const next = Number(batch[batch.length - 1]!.fundingTime) + 1;
     if (next <= cursor) throw new Error("Funding pagination did not advance");
     cursor = next;
@@ -129,7 +132,7 @@ async function fetchMarkPriceRange(symbol: string, from: number, to: number): Pr
 }
 
 function combinePremium(
-  marks: RawMarkKline[], funding: { time: number; rate: number }[], symbol: string,
+  marks: RawMarkKline[], funding: HistoricalFundingPayment[], symbol: string,
 ): PremiumIndex[] {
   let fundingIndex = -1;
   return marks.map((mark) => {
@@ -242,6 +245,7 @@ export async function downloadConfirmedHistoricalDataset(input: {
 
   const evidence: HistoricalEvidenceSeries = {
     premium,
+    fundingEvents: funding.filter((event) => Number.isFinite(event.markPrice) && event.markPrice > 0),
     openInterest: oi,
     venues,
     premiumError: premium.length ? null : "No historical funding + mark-price overlap",
