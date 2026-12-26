@@ -15,13 +15,11 @@ import {
 import {
   BYBIT_BASE,
   OKX_BASE,
-  bybitScheduler,
-  okxScheduler,
   type VenueId,
   parseBybitCandles,
   parseOkxCandles,
 } from "./venues";
-import { binanceScheduler } from "./scheduler";
+import { binanceScheduler, bybitScheduler, okxScheduler } from "./scheduler";
 import {
   createHistoricalEvidenceLookup,
   type HistoricalEvidenceAt,
