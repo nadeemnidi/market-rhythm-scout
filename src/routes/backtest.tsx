@@ -33,7 +33,7 @@ import { closedOnly } from "@/lib/market/candles";
 import { downloadConfirmedHistoricalDataset } from "@/lib/market/confirmed-history";
 import { runConfirmedReplay, type ConfirmedReplayResult } from "@/lib/backtest/confirmed-replay";
 import { formatNumber, formatPct, formatPrice, formatTime } from "@/lib/format";
-import { DEMO_SYMBOLS, getDataSource } from "@/lib/market";
+import { getDataSource } from "@/lib/market";
 import { useSettings } from "@/lib/settings-store";
 import { TIMEFRAMES, TIMEFRAME_LABELS, type BacktestConfig, type Timeframe } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -347,19 +347,14 @@ function BacktestPage() {
       <Card className="mb-6">
         <CardContent className="grid gap-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1.5">
-            <Label>Symbol</Label>
-            <Select value={symbol} onValueChange={setSymbol}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {DEMO_SYMBOLS.map((s) => (
-                  <SelectItem key={s.symbol} value={s.symbol}>
-                    {s.base}/{s.quote}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="bt-symbol">Binance USD-M symbol</Label>
+            <Input
+              id="bt-symbol"
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/\\s/g, ""))}
+              placeholder="BTCUSDT"
+              autoComplete="off"
+            />
           </div>
 
           <div className="space-y-1.5">
