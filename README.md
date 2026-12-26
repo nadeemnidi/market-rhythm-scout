@@ -7,8 +7,8 @@ A TanStack Start + React + TypeScript crypto market dashboard. Exchange access i
 ```sh
 bun install
 bun run dev
-oj typecheck -b --noEmit
-bunx vitest run
+bun run typecheck
+bun run test
 bun run build
 ```
 
