@@ -16,7 +16,8 @@ bun run build
 
 - Binance USD-M `exchangeInfo` supplies the dynamic TRADING USDT PERPETUAL universe. The browser scans it in bounded rotating batches, not all symbols simultaneously.
 - Indicators, structure checks, signals, and backtests exclude the currently forming candle. Missing or stale required data fails closed.
-- The current Backtest page uses the legacy single-timeframe score engine. It is **not** a historical replay of the CONFIRMED-only sweep/displacement/BOS/retest scanner or its multi-timeframe, derivatives, and cross-venue gates; its performance must not be attributed to the live confirmed scanner.
+- The Backtest page now includes a separate CONFIRMED-only historical replay for the live multi-timeframe scanner (5m/15m/1h/4h candles, historical funding/OI, and independent OKX/Bybit 15m evidence). The legacy single-timeframe score-engine backtest remains available but is **not** equivalent to that scanner and its results must not be attributed to it.
+- CONFIRMED replay PnL includes historical funding cashflows using Binance settlement mark prices. Funding events on the exit candle are excluded because OHLC replay cannot determine the exact intrabar exit time. Funding/OI and cross-venue history gaps remain UNCONFIRMED; public history is capped at 30 days.
 - OKX USDT swaps and Bybit USDT linear perpetuals are independent confirmation adapters. Adapter availability or fixture tests alone do not prove a successful live cross-check.
 - Browser market alerts require an explicit `CONFIRMED` status, LONG/SHORT direction, completed trigger-candle timestamp, and break level. Permission-test notifications are not market alerts.
 - The Scanner and optional external Monitor pages need an active supported browser context for notifications. Closing the browser is not a reliable alert path.
