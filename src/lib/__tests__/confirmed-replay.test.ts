@@ -46,4 +46,29 @@ describe("confirmed historical replay", () => {
     expect(result.dataStart).toBeNull();
     expect(result.dataEnd).toBeNull();
   });
+
+  it("never exposes future funding, OI or venue candles to a historical decision", () => {
+    const step = 15 * 60_000;
+    const asOf = 30 * step + 1;
+    const venueCandles = Array.from({ length: 31 }, (_, i) => ({
+      time: i * step, closeTime: (i + 1) * step - 1,
+      open: 100, high: 101, low: 99, close: 100, volume: 10,
+    }));
+    const lookup = createHistoricalEvidenceLookup({
+      premium: [
+        { symbol: "BTCUSDT", markPrice: 100, lastFundingRate: 0.0001, nextFundingTime: 0, time: asOf - 1 },
+        { symbol: "BTCUSDT", markPrice: 200, lastFundingRate: 0.9, nextFundingTime: 0, time: asOf + 1 },
+      ],
+      openInterest: [
+        { time: asOf - 2, openInterest: 100 },
+        { time: asOf + 2, openInterest: 999 },
+      ],
+      venues: [{ venue: "bybit", instrument: "BTCUSDT", candles: venueCandles }],
+    });
+    const evidence = lookup(asOf);
+    expect(evidence.derivatives?.premium?.markPrice).toBe(100);
+    expect(evidence.derivatives?.oiHist?.map((point) => point.openInterest)).toEqual([100]);
+    expect(evidence.venues?.[0]?.candles).toHaveLength(30);
+    expect(evidence.venues?.[0]?.candles?.[29]?.time).toBe(29 * step);
+  });
 });
