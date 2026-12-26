@@ -339,12 +339,9 @@ function BacktestPage() {
           <CardTitle className="text-sm">Research limitation — legacy score engine</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          This backtest currently uses the legacy single-timeframe score-based engine
-          (EMA, momentum, breakout/MACD trigger). It does not replay the CONFIRMED-only
-          sweep → displacement → BOS → retest strategy or its 5m/15m/1h/4h, derivatives,
-          and independent-venue evidence gates. Do not use these results to estimate the
-          live confirmed scanner's performance. A separate multi-timeframe confirmed-strategy
-          backtest is still required.
+          The legacy results below use a single-timeframe score-based engine (EMA, momentum,
+          breakout/MACD trigger). They are not equivalent to the CONFIRMED-only replay above
+          and must not be used to estimate the live confirmed scanner's performance.
         </CardContent>
       </Card>
       <Card className="mb-6">
