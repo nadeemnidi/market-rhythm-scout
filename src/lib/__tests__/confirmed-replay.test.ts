@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { runConfirmedReplay } from "@/lib/backtest/confirmed-replay";
-import type { Candle, Timeframe } from "@/lib/types";
+import type { Candle } from "@/lib/types";
 
-function candles(tf: Timeframe, count: number, step: number): Candle[] {
+function candles(count: number, step: number): Candle[] {
   return Array.from({ length: count }, (_, i) => {
     const time = 1_700_000_000_000 + i * step;
     const close = 100 + Math.sin(i / 4);
@@ -12,7 +12,7 @@ function candles(tf: Timeframe, count: number, step: number): Candle[] {
 
 describe("confirmed historical replay", () => {
   it("fails closed when historical timeframe and external evidence are unavailable", () => {
-    const m15 = candles("15m", 65, 15 * 60_000);
+    const m15 = candles(65, 15 * 60_000);
     const empty = [] as Candle[];
     const result = runConfirmedReplay({
       config: {
