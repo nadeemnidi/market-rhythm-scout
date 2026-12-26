@@ -389,23 +389,23 @@ function BacktestPage() {
             <CardContent className="space-y-3 text-sm">
               <p>
                 <span className="text-muted-foreground">Candle count: </span>
-                <strong>{comparisonResults[0].candleCount}</strong>
+                <strong>{comparisonResults[0]!.candleCount}</strong>
               </p>
               <p>
                 <span className="text-muted-foreground">Actual data range: </span>
                 <strong>
-                  {comparisonResults[0].datasetStartTime !== null
-                    ? formatTime(comparisonResults[0].datasetStartTime)
+                  {comparisonResults[0]!.datasetStartTime !== null
+                    ? formatTime(comparisonResults[0]!.datasetStartTime)
                     : "—"}
                   {" — "}
-                  {comparisonResults[0].datasetEndTime !== null
-                    ? formatTime(comparisonResults[0].datasetEndTime)
+                  {comparisonResults[0]!.datasetEndTime !== null
+                    ? formatTime(comparisonResults[0]!.datasetEndTime)
                     : "—"}
                 </strong>
               </p>
               <p>
                 <span className="text-muted-foreground">Dataset fingerprint: </span>
-                <span className="font-mono text-xs">{comparisonResults[0].datasetFingerprint}</span>
+                <span className="font-mono text-xs">{comparisonResults[0]!.datasetFingerprint}</span>
               </p>
 
               {datasetsMatch ? (
@@ -419,7 +419,7 @@ function BacktestPage() {
                 </p>
               )}
 
-              {comparisonResults[0].isDemoData && (
+              {comparisonResults[0]!.isDemoData && (
                 <p className="text-amber-500">These results use DEMO data.</p>
               )}
             </CardContent>
