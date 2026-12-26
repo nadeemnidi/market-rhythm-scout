@@ -289,7 +289,7 @@ function BacktestPage() {
                     </TableRow>
                     <TableRow>
                       <TableCell>Funding PnL (USDT)</TableCell>
-                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className={cn("text-right tabular-nums", r.totalFundingPnl >= 0 ? "text-bull" : "text-bear")}>{formatNumber(r.totalFundingPnl, 4)}</TableCell>}
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className={cn("text-right tabular-nums", r.totalFundingPnl >= 0 ? "text-bull" : "text-bear")}>{formatNumber(r.totalFundingPnl, 4)}</TableCell>)}
                     </TableRow>
                     <TableRow>
                       <TableCell>Profit factor</TableCell>
