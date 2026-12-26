@@ -201,7 +201,7 @@ function BacktestPage() {
           config: { ...commonConfig, direction },
           candles: dataset.candles,
           evidenceAt: dataset.evidenceAt,
-          fundingEvents: dataset.evidence.fundingEvents,
+          fundingEvents: dataset.evidence.fundingEvents ?? [],
           settings,
         }),
       );
