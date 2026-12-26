@@ -19,7 +19,7 @@ import {
   parseBybitCandles,
   parseOkxCandles,
 } from "./venues";
-import { binanceScheduler, bybitScheduler, okxScheduler } from "./scheduler";
+import { RateLimitedError, binanceScheduler, bybitScheduler, okxScheduler } from "./scheduler";
 import {
   createHistoricalEvidenceLookup,
   type HistoricalEvidenceAt,
@@ -48,10 +48,42 @@ function sortedUnique(candles: Candle[]): Candle[] {
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
-async function getJson<T>(url: string, scheduler: typeof binanceScheduler): Promise<T> {
-  const response = await scheduler.fetch(url, 1);
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url.split("?")[0]}`);
-  return (await response.json()) as T;
+const BINANCE_FAPI_BASES = [
+  FAPI_BASE,
+  "https://fapi1.binance.com",
+  "https://fapi2.binance.com",
+  "https://fapi3.binance.com",
+  "https://fapi4.binance.com",
+];
+
+/** Retry Binance's documented USD-M API hosts on geo/edge blocks only. */
+export async function getHistoricalJson<T>(
+  url: string,
+  scheduler: typeof binanceScheduler,
+): Promise<T> {
+  const isBinance = url.startsWith(`${FAPI_BASE}/`);
+  const candidates = isBinance
+    ? BINANCE_FAPI_BASES.map((base) => url.replace(FAPI_BASE, base))
+    : [url];
+  let lastError: Error | null = null;
+
+  for (const candidate of candidates) {
+    try {
+      const response = await scheduler.fetch(candidate, 1);
+      if (response.ok) return (await response.json()) as T;
+      const error = new Error(`HTTP ${response.status}: ${candidate.split("?")[0]}`);
+      if (isBinance && (response.status === 403 || response.status === 451)) {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    } catch (error) {
+      if (error instanceof RateLimitedError) throw error;
+      lastError = error instanceof Error ? error : new Error(String(error));
+      if (!isBinance || candidate === candidates[candidates.length - 1]) throw lastError;
+    }
+  }
+  throw lastError ?? new Error("No reachable Binance USD-M API host");
 }
 
 async function fetchBinanceKlineRange(
@@ -61,7 +93,7 @@ async function fetchBinanceKlineRange(
   let cursor = from;
   for (let page = 0; page < 30 && cursor <= to; page++) {
     const url = `${FAPI_BASE}/fapi/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&startTime=${cursor}&endTime=${to}&limit=1500`;
-    const batch = parseKlines(await getJson<unknown[][]>(url, binanceScheduler));
+    const batch = parseKlines(await getHistoricalJson<unknown[][]>(url, binanceScheduler));
     if (!batch.length) break;
     rows.push(...batch);
     const next = batch[batch.length - 1]!.time + 1;
@@ -78,7 +110,7 @@ async function fetchFundingRange(symbol: string, from: number, to: number): Prom
   let cursor = from;
   for (let page = 0; page < 10 && cursor <= to; page++) {
     const url = `${FAPI_BASE}/fapi/v1/fundingRate?symbol=${encodeURIComponent(symbol)}&startTime=${cursor}&endTime=${to}&limit=1000`;
-    const batch = await getJson<FundingRow[]>(url, binanceScheduler);
+    const batch = await getHistoricalJson<FundingRow[]>(url, binanceScheduler);
     if (!batch.length) break;
     rows.push(...batch.map((r) => ({
       time: Number(r.fundingTime), rate: Number(r.fundingRate), markPrice: Number(r.markPrice),
@@ -97,7 +129,7 @@ async function fetchOiRange(symbol: string, from: number, to: number): Promise<O
   let cursor = from;
   for (let page = 0; page < 70 && cursor <= to; page++) {
     const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${to}&limit=500`;
-    const batch = await getJson<RawOi[]>(url, binanceScheduler);
+    const batch = await getHistoricalJson<RawOi[]>(url, binanceScheduler);
     if (!batch.length) break;
     rows.push(...batch.map((r) => ({
       time: Number(r.timestamp),
@@ -120,7 +152,7 @@ async function fetchMarkPriceRange(symbol: string, from: number, to: number): Pr
   let cursor = from;
   for (let page = 0; page < 30 && cursor <= to; page++) {
     const url = `${FAPI_BASE}/fapi/v1/markPriceKlines?symbol=${encodeURIComponent(symbol)}&interval=1m&startTime=${cursor}&endTime=${to}&limit=1500`;
-    const batch = parseKlines(await getJson<unknown[][]>(url, binanceScheduler));
+    const batch = parseKlines(await getHistoricalJson<unknown[][]>(url, binanceScheduler));
     if (!batch.length) break;
     rows.push(...batch.map((c) => ({ time: c.closeTime ?? c.time + 60_000 - 1, markPrice: c.close })));
     const next = batch[batch.length - 1]!.time + 1;
@@ -151,7 +183,7 @@ async function fetchOkxRange(base: string, from: number, to: number): Promise<Ca
   let after = String(to + 1);
   for (let page = 0; page < 70; page++) {
     const url = `${OKX_BASE}/api/v5/market/history-candles?instId=${encodeURIComponent(instId)}&bar=15m&after=${after}&limit=100`;
-    const j = await getJson<{ code: string; data: string[][] }>(url, okxScheduler);
+    const j = await getHistoricalJson<{ code: string; data: string[][] }>(url, okxScheduler);
     if (j.code !== "0") throw new Error(`OKX history candles code ${j.code}`);
     if (!j.data.length) break;
     rows.push(...j.data);
@@ -168,7 +200,7 @@ async function fetchBybitRange(symbol: string, from: number, to: number): Promis
   let end = to;
   for (let page = 0; page < 10 && end >= from; page++) {
     const url = `${BYBIT_BASE}/v5/market/kline?category=linear&symbol=${encodeURIComponent(symbol)}&interval=15&start=${from}&end=${end}&limit=1000`;
-    const j = await getJson<{ retCode: number; retMsg?: string; result: { list: string[][] } }>(url, bybitScheduler);
+    const j = await getHistoricalJson<{ retCode: number; retMsg?: string; result: { list: string[][] } }>(url, bybitScheduler);
     if (j.retCode !== 0) throw new Error(`Bybit kline retCode ${j.retCode}: ${j.retMsg ?? ""}`);
     if (!j.result.list.length) break;
     rows.push(...j.result.list);
