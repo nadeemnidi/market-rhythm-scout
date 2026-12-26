@@ -30,6 +30,8 @@ import {
   type BacktestRunResult,
 } from "@/lib/backtest";
 import { closedOnly } from "@/lib/market/candles";
+import { downloadConfirmedHistoricalDataset } from "@/lib/market/confirmed-history";
+import { runConfirmedReplay, type ConfirmedReplayResult } from "@/lib/backtest/confirmed-replay";
 import { formatNumber, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { DEMO_SYMBOLS, getDataSource } from "@/lib/market";
 import { useSettings } from "@/lib/settings-store";
@@ -100,6 +102,11 @@ function BacktestPage() {
 
   const [running, setRunning] = useState(false);
   const [comparisonResults, setComparisonResults] = useState<BacktestRunResult[]>([]);
+  const [confirmedRunning, setConfirmedRunning] = useState(false);
+  const [confirmedResults, setConfirmedResults] = useState<ConfirmedReplayResult[]>([]);
+  const [confirmedMeta, setConfirmedMeta] = useState<{
+    from: number; to: number; candleCounts: Record<Timeframe, number>; warnings: string[];
+  } | null>(null);
 
   const result =
     comparisonResults.find((item) => item.directionFilter === selectedDirection) ?? null;
@@ -167,6 +174,59 @@ function BacktestPage() {
   };
 
   const datasetsMatch = comparisonResults.length === 3 && haveConsistentDatasets(comparisonResults);
+  const confirmedResult = confirmedResults.find((item) => item.config.direction === selectedDirection) ?? null;
+
+  const handleRunConfirmed = async () => {
+    if (!from || !to) {
+      toast.error("Select a valid date range first");
+      return;
+    }
+    setConfirmedRunning(true);
+    try {
+      const fromMs = Date.parse(`${from}T00:00:00.000Z`);
+      const toMs = Date.parse(`${to}T23:59:59.999Z`);
+      const dataset = await downloadConfirmedHistoricalDataset({ symbol, from: fromMs, to: toMs });
+      const commonConfig = {
+        symbol,
+        startingEquity: Number(startingEquity) || 10000,
+        riskPerTradePct: Number(riskPerTradePct) || 1,
+        feePctPerSide: Number(feePct) || 0,
+        slippagePctPerSide: Number(slippagePct) || 0,
+        maxBarsInTrade: 48,
+        from: dataset.from,
+        to: dataset.to,
+      };
+      const next = DIRECTION_FILTERS.map((direction) =>
+        runConfirmedReplay({
+          config: { ...commonConfig, direction },
+          candles: dataset.candles,
+          evidenceAt: dataset.evidenceAt,
+          settings,
+        }),
+      );
+      setConfirmedResults(next);
+      setConfirmedMeta({
+        from: dataset.from,
+        to: dataset.to,
+        candleCounts: {
+          "5m": dataset.candles["5m"].length,
+          "15m": dataset.candles["15m"].length,
+          "1h": dataset.candles["1h"].length,
+          "4h": dataset.candles["4h"].length,
+        },
+        warnings: dataset.warnings,
+      });
+      toast.success("CONFIRMED replay completed", {
+        description: `${dataset.candles["15m"].length} Binance 15m candles downloaded. Review evidence coverage below.`,
+      });
+    } catch (err) {
+      toast.error("CONFIRMED replay could not run", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setConfirmedRunning(false);
+    }
+  };
 
   return (
     <AppShell
@@ -174,6 +234,106 @@ function BacktestPage() {
       subtitle="Simulated historical calculation over the loaded candles. Entries fill at the next bar's open with your fee and slippage assumptions; if stop and target are touched in the same bar, the stop is assumed first. Results are not live trading performance."
       right={<DemoBadge isDemo={settings.dataSource === "demo"} />}
     >
+      <Card className="mb-6 border-primary/40">
+        <CardHeader>
+          <CardTitle className="text-sm">CONFIRMED strategy — multi-timeframe historical replay</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Uses the live sweep → displacement → BOS → retest confirmation gate with Binance
+            5M/15M/1H/4H candles, historical funding/OI and independent OKX/Bybit 15M candles.
+            Public exchange data only; no orders are placed.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={handleRunConfirmed} disabled={confirmedRunning}>
+              <FlaskConical className="size-4" />
+              {confirmedRunning ? "Downloading & replaying…" : "Run CONFIRMED replay (3 directions)"}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              Maximum historical window: 30 days (Binance public OI history limit).
+            </span>
+          </div>
+          {confirmedResults.length > 0 && confirmedMeta && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {(["5m", "15m", "1h", "4h"] as Timeframe[]).map((tf) => (
+                  <div key={tf} className="rounded-md border p-3">
+                    <p className="text-xs text-muted-foreground">Binance {tf.toUpperCase()} candles</p>
+                    <p className="text-lg font-semibold tabular-nums">{confirmedMeta.candleCounts[tf].toLocaleString()}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Metric</TableHead>
+                      <TableHead className="text-right">BOTH</TableHead>
+                      <TableHead className="text-right">LONG ONLY</TableHead>
+                      <TableHead className="text-right">SHORT ONLY</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    <TableRow>
+                      <TableCell>Confirmed trades</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums">{r.totalTrades}</TableCell>)}
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Win rate</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums">{formatNumber(r.winRatePct, 2)}%</TableCell>)}
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Net return</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className={cn("text-right tabular-nums", r.netReturnPct >= 0 ? "text-bull" : "text-bear")}>{formatPct(r.netReturnPct)}</TableCell>)}
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Profit factor</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums">{r.profitFactor === null ? "∞" : formatNumber(r.profitFactor, 2)}</TableCell>)}
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Max drawdown</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums text-bear">-{formatNumber(r.maxDrawdownPct, 2)}%</TableCell>)}
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>UNCONFIRMED bars</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums">{r.unconfirmedBars}</TableCell>)}
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>Missing evidence bars</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums">{r.evidenceMissingBars}</TableCell>)}
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+              {confirmedResult && (
+                <div className="rounded-md border p-3 text-sm space-y-2">
+                  <p className="font-medium">{DIRECTION_LABELS[selectedDirection]} replay details</p>
+                  <p className="text-muted-foreground">
+                    Data window: {formatTime(confirmedMeta.from)} — {formatTime(confirmedMeta.to)}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Evaluated bars: {confirmedResult.barsEvaluated.toLocaleString()} · confirmed candidates: {confirmedResult.confirmedCandidates} · NO_TRADE: {confirmedResult.noTradeBars}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Missing external evidence never becomes a trade. Zero trades may mean the strategy found no setup, or required historical evidence was unavailable.
+                  </p>
+                  {confirmedMeta.warnings.length > 0 && (
+                    <div className="rounded-md bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      <p className="font-medium">Data warnings</p>
+                      <ul className="mt-1 list-disc pl-5">
+                        {confirmedMeta.warnings.map((warning, i) => <li key={i} className="break-all">{warning}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    Conservative model: stop is assumed first if stop and target touch in the same 15M candle. Fees and slippage are applied on entry and exit.
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
       <Card className="mb-6 border-amber-500/40">
         <CardHeader>
           <CardTitle className="text-sm">Research limitation — legacy score engine</CardTitle>
