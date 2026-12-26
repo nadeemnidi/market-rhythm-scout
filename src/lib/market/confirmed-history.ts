@@ -144,12 +144,25 @@ async function fetchOiRange(symbol: string, from: number, to: number): Promise<O
     const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${to}&limit=500`;
     const batch = await getHistoricalJson<RawOi[]>(url, binanceScheduler);
     if (!batch.length) break;
-    rows.push(...batch.map((r) => ({
-      time: Number(r.timestamp),
-      openInterest: Number(r.sumOpenInterest),
-      openInterestValue: Number(r.sumOpenInterestValue),
-    })));
-    const next = Number(batch[batch.length - 1]!.timestamp) + 1;
+    // Binance may return a page in newest-first order. Advance from the
+    // greatest timestamp, not the final array element, and ignore overlap.
+    const pageRows = batch
+      .map((r) => ({
+        time: Number(r.timestamp),
+        openInterest: Number(r.sumOpenInterest),
+        openInterestValue: Number(r.sumOpenInterestValue),
+      }))
+      .filter((r) =>
+        Number.isFinite(r.time) &&
+        Number.isFinite(r.openInterest) &&
+        Number.isFinite(r.openInterestValue) &&
+        r.time >= from &&
+        r.time <= to
+      );
+    if (!pageRows.length) break;
+    rows.push(...pageRows);
+    const newestTime = Math.max(...pageRows.map((r) => r.time));
+    const next = newestTime + 1;
     if (next <= cursor) throw new Error("Open-interest pagination did not advance");
     cursor = next;
     if (batch.length < 500) break;
