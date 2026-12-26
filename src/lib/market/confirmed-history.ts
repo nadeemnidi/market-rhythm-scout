@@ -66,24 +66,37 @@ export async function getHistoricalJson<T>(
     ? BINANCE_FAPI_BASES.map((base) => url.replace(FAPI_BASE, base))
     : [url];
   let lastError: Error | null = null;
+  const attempts: string[] = [];
 
   for (const candidate of candidates) {
     try {
       const response = await scheduler.fetch(candidate, 1);
-      if (response.ok) return (await response.json()) as T;
+      if (response.ok) {
+        const data = (await response.json()) as T | null;
+        if (data !== null) return data as T;
+        lastError = new Error(`HTTP ${response.status} returned JSON null: ${candidate.split("?")[0]}`);
+        attempts.push(lastError.message);
+        continue;
+      }
       const error = new Error(`HTTP ${response.status}: ${candidate.split("?")[0]}`);
       if (isBinance && (response.status === 403 || response.status === 451)) {
         lastError = error;
+        attempts.push(error.message);
         continue;
       }
       throw error;
     } catch (error) {
       if (error instanceof RateLimitedError) throw error;
       lastError = error instanceof Error ? error : new Error(String(error));
+      attempts.push(lastError.message);
       if (!isBinance || candidate === candidates[candidates.length - 1]) throw lastError;
     }
   }
-  throw lastError ?? new Error("No reachable Binance USD-M API host");
+  throw new Error(
+    isBinance
+      ? `All Binance USD-M API hosts failed: ${attempts.join(" | ")}`
+      : lastError?.message ?? "No reachable API host",
+  );
 }
 
 async function fetchBinanceKlineRange(
