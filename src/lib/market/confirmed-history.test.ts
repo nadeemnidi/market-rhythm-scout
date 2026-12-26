@@ -55,7 +55,7 @@ describe("getHistoricalJson Binance host fallback", () => {
 
 describe("Binance open-interest time windows", () => {
   it("caps each request at 500 five-minute records", () => {
-    expect(getOiWindowEnd(1_000, 10_000_000)).toBe(1_000 + 500 * 5 * 60_000 - 1);
+    expect(getOiWindowEnd(1_000, 1_000_000_000)).toBe(1_000 + 500 * 5 * 60_000 - 1);
   });
 
   it("uses the requested end when the remaining window is shorter", () => {
