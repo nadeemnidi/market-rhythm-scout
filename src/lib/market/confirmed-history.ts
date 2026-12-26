@@ -1,0 +1,254 @@
+/**
+ * Download point-in-time historical inputs for the CONFIRMED replay.
+ *
+ * Public read-only endpoints only. The replay window is capped at 30 days
+ * because Binance's public open-interest history is short-retention data.
+ * Venue failures are retained as per-venue errors; they are never fabricated.
+ */
+import type { Candle, Timeframe } from "@/lib/types";
+import {
+  FAPI_BASE,
+  parseKlines,
+  type OpenInterestPoint,
+  type PremiumIndex,
+} from "./binance-futures";
+import {
+  BYBIT_BASE,
+  OKX_BASE,
+  bybitScheduler,
+  okxScheduler,
+  type VenueId,
+  parseBybitCandles,
+  parseOkxCandles,
+} from "./venues";
+import { binanceScheduler } from "./scheduler";
+import {
+  createHistoricalEvidenceLookup,
+  type HistoricalEvidenceAt,
+  type HistoricalEvidenceSeries,
+  type HistoricalVenueSeries,
+} from "@/lib/backtest/confirmed-replay";
+
+const TF_LIST: Timeframe[] = ["5m", "15m", "1h", "4h"];
+const DAY = 24 * 60 * 60_000;
+const MAX_RANGE = 30 * DAY;
+
+export interface ConfirmedHistoricalDataset {
+  symbol: string;
+  from: number;
+  to: number;
+  candles: Record<Timeframe, Candle[]>;
+  evidence: HistoricalEvidenceSeries;
+  evidenceAt: HistoricalEvidenceAt;
+  warnings: string[];
+}
+
+function sortedUnique(candles: Candle[]): Candle[] {
+  const byTime = new Map<number, Candle>();
+  for (const candle of candles) byTime.set(candle.time, candle);
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
+async function getJson<T>(url: string, scheduler: typeof binanceScheduler): Promise<T> {
+  const response = await scheduler.fetch(url, 1);
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url.split("?")[0]}`);
+  return (await response.json()) as T;
+}
+
+async function fetchBinanceKlineRange(
+  symbol: string, interval: Timeframe, from: number, to: number,
+): Promise<Candle[]> {
+  const rows: Candle[] = [];
+  let cursor = from;
+  for (let page = 0; page < 30 && cursor <= to; page++) {
+    const url = `${FAPI_BASE}/fapi/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&startTime=${cursor}&endTime=${to}&limit=1500`;
+    const batch = parseKlines(await getJson<unknown[][]>(url, binanceScheduler));
+    if (!batch.length) break;
+    rows.push(...batch);
+    const next = batch[batch.length - 1]!.time + 1;
+    if (next <= cursor) throw new Error("Binance kline pagination did not advance");
+    cursor = next;
+    if (batch.length < 1500) break;
+  }
+  return sortedUnique(rows).filter((c) => c.time >= from && c.time <= to);
+}
+
+interface FundingRow { symbol: string; fundingRate: string; fundingTime: number }
+async function fetchFundingRange(symbol: string, from: number, to: number) {
+  const rows: { time: number; rate: number }[] = [];
+  let cursor = from;
+  for (let page = 0; page < 10 && cursor <= to; page++) {
+    const url = `${FAPI_BASE}/fapi/v1/fundingRate?symbol=${encodeURIComponent(symbol)}&startTime=${cursor}&endTime=${to}&limit=1000`;
+    const batch = await getJson<FundingRow[]>(url, binanceScheduler);
+    if (!batch.length) break;
+    rows.push(...batch.map((r) => ({ time: Number(r.fundingTime), rate: Number(r.fundingRate) })));
+    const next = Number(batch[batch.length - 1]!.fundingTime) + 1;
+    if (next <= cursor) throw new Error("Funding pagination did not advance");
+    cursor = next;
+    if (batch.length < 1000) break;
+  }
+  return rows.sort((a, b) => a.time - b.time);
+}
+
+interface RawOi { timestamp: number; sumOpenInterest: string; sumOpenInterestValue: string }
+async function fetchOiRange(symbol: string, from: number, to: number): Promise<OpenInterestPoint[]> {
+  const rows: OpenInterestPoint[] = [];
+  let cursor = from;
+  for (let page = 0; page < 70 && cursor <= to; page++) {
+    const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${to}&limit=500`;
+    const batch = await getJson<RawOi[]>(url, binanceScheduler);
+    if (!batch.length) break;
+    rows.push(...batch.map((r) => ({
+      time: Number(r.timestamp),
+      openInterest: Number(r.sumOpenInterest),
+      openInterestValue: Number(r.sumOpenInterestValue),
+    })));
+    const next = Number(batch[batch.length - 1]!.timestamp) + 1;
+    if (next <= cursor) throw new Error("Open-interest pagination did not advance");
+    cursor = next;
+    if (batch.length < 500) break;
+  }
+  return rows.sort((a, b) => a.time - b.time);
+}
+
+interface RawMarkKline {
+  time: number; markPrice: number;
+}
+async function fetchMarkPriceRange(symbol: string, from: number, to: number): Promise<RawMarkKline[]> {
+  const rows: RawMarkKline[] = [];
+  let cursor = from;
+  for (let page = 0; page < 30 && cursor <= to; page++) {
+    const url = `${FAPI_BASE}/fapi/v1/markPriceKlines?symbol=${encodeURIComponent(symbol)}&interval=5m&startTime=${cursor}&endTime=${to}&limit=1500`;
+    const batch = parseKlines(await getJson<unknown[][]>(url, binanceScheduler));
+    if (!batch.length) break;
+    rows.push(...batch.map((c) => ({ time: c.time, markPrice: c.close })));
+    const next = batch[batch.length - 1]!.time + 1;
+    if (next <= cursor) throw new Error("Mark-price pagination did not advance");
+    cursor = next;
+    if (batch.length < 1500) break;
+  }
+  return rows.sort((a, b) => a.time - b.time);
+}
+
+function combinePremium(
+  marks: RawMarkKline[], funding: { time: number; rate: number }[], symbol: string,
+): PremiumIndex[] {
+  let fundingIndex = -1;
+  return marks.map((mark) => {
+    while (fundingIndex + 1 < funding.length && funding[fundingIndex + 1]!.time <= mark.time) fundingIndex++;
+    const f = fundingIndex >= 0 ? funding[fundingIndex]! : null;
+    return {
+      symbol, markPrice: mark.markPrice, lastFundingRate: f?.rate ?? 0,
+      nextFundingTime: f ? f.time + 8 * 60 * 60_000 : 0, time: mark.time,
+    };
+  }).filter((p) => p.time >= 0 && funding.some((f) => f.time <= p.time));
+}
+
+async function fetchOkxRange(base: string, from: number, to: number): Promise<Candle[]> {
+  const instId = `${base}-USDT-SWAP`;
+  const rows: string[][] = [];
+  let after = String(to + 1);
+  for (let page = 0; page < 70; page++) {
+    const url = `${OKX_BASE}/api/v5/market/history-candles?instId=${encodeURIComponent(instId)}&bar=15m&after=${after}&limit=100`;
+    const j = await getJson<{ code: string; data: string[][] }>(url, okxScheduler);
+    if (j.code !== "0") throw new Error(`OKX history candles code ${j.code}`);
+    if (!j.data.length) break;
+    rows.push(...j.data);
+    const oldest = Math.min(...j.data.map((r) => Number(r[0])));
+    if (oldest <= from || j.data.length < 100) break;
+    if (String(oldest) === after) throw new Error("OKX candle pagination did not advance");
+    after = String(oldest);
+  }
+  return sortedUnique(parseOkxCandles(rows, "15m")).filter((c) => c.time >= from && c.time <= to);
+}
+
+async function fetchBybitRange(symbol: string, from: number, to: number): Promise<Candle[]> {
+  const rows: string[][] = [];
+  let end = to;
+  for (let page = 0; page < 10 && end >= from; page++) {
+    const url = `${BYBIT_BASE}/v5/market/kline?category=linear&symbol=${encodeURIComponent(symbol)}&interval=15&start=${from}&end=${end}&limit=1000`;
+    const j = await getJson<{ retCode: number; retMsg?: string; result: { list: string[][] } }>(url, bybitScheduler);
+    if (j.retCode !== 0) throw new Error(`Bybit kline retCode ${j.retCode}: ${j.retMsg ?? ""}`);
+    if (!j.result.list.length) break;
+    rows.push(...j.result.list);
+    const oldest = Math.min(...j.result.list.map((r) => Number(r[0])));
+    if (oldest <= from || j.result.list.length < 1000) break;
+    if (oldest >= end) throw new Error("Bybit candle pagination did not advance");
+    end = oldest - 1;
+  }
+  return sortedUnique(parseBybitCandles(rows, "15m")).filter((c) => c.time >= from && c.time <= to);
+}
+
+/**
+ * Downloads at most 30 days. OKX and Bybit are independent optional sources;
+ * one may fail while the other still supplies the independent confirmation.
+ */
+export async function downloadConfirmedHistoricalDataset(input: {
+  symbol: string;
+  from: number;
+  to: number;
+}): Promise<ConfirmedHistoricalDataset> {
+  const { symbol } = input;
+  const to = Math.min(input.to, Date.now());
+  const from = Math.max(input.from, to - MAX_RANGE);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to)
+    throw new Error("Invalid historical date range");
+  if (!/^[A-Z0-9]{3,30}USDT$/.test(symbol))
+    throw new Error("Only Binance USDT perpetual symbols are supported");
+
+  const warnings: string[] = [];
+  const candleEntries = await Promise.all(TF_LIST.map(async (tf) => {
+    try { return [tf, await fetchBinanceKlineRange(symbol, tf, from, to)] as const; }
+    catch (error) {
+      warnings.push(`Binance ${tf}: ${error instanceof Error ? error.message : String(error)}`);
+      return [tf, [] as Candle[]] as const;
+    }
+  }));
+  const candles = Object.fromEntries(candleEntries) as Record<Timeframe, Candle[]>;
+
+  const base = symbol.slice(0, -4);
+  const [fundingResult, markResult, oiResult, okxResult, bybitResult] = await Promise.allSettled([
+    fetchFundingRange(symbol, from, to),
+    fetchMarkPriceRange(symbol, from, to),
+    fetchOiRange(symbol, from, to),
+    fetchOkxRange(base, from, to),
+    fetchBybitRange(symbol, from, to),
+  ]);
+
+  const funding = fundingResult.status === "fulfilled" ? fundingResult.value : [];
+  const marks = markResult.status === "fulfilled" ? markResult.value : [];
+  const oi = oiResult.status === "fulfilled" ? oiResult.value : [];
+  if (fundingResult.status === "rejected") warnings.push(`Binance funding: ${String(fundingResult.reason)}`);
+  if (markResult.status === "rejected") warnings.push(`Binance mark price: ${String(markResult.reason)}`);
+  if (oiResult.status === "rejected") warnings.push(`Binance OI: ${String(oiResult.reason)}`);
+
+  const premium = combinePremium(marks, funding, symbol);
+  const venues: HistoricalVenueSeries[] = [];
+  if (okxResult.status === "fulfilled") {
+    venues.push({ venue: "okx", instrument: `${base}-USDT-SWAP`, candles: okxResult.value });
+  } else {
+    const message = String(okxResult.reason);
+    warnings.push(`OKX: ${message}`);
+    venues.push({ venue: "okx", instrument: null, candles: [], error: message });
+  }
+  if (bybitResult.status === "fulfilled") {
+    venues.push({ venue: "bybit", instrument: symbol, candles: bybitResult.value });
+  } else {
+    const message = String(bybitResult.reason);
+    warnings.push(`Bybit: ${message}`);
+    venues.push({ venue: "bybit", instrument: null, candles: [], error: message });
+  }
+
+  const evidence: HistoricalEvidenceSeries = {
+    premium,
+    openInterest: oi,
+    venues,
+    premiumError: premium.length ? null : "No historical funding + mark-price overlap",
+    openInterestError: oi.length ? null : "No historical OI series returned",
+  };
+  return {
+    symbol, from, to, candles, evidence,
+    evidenceAt: createHistoricalEvidenceLookup(evidence),
+    warnings,
+  };
+}
