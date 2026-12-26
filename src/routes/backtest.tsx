@@ -201,6 +201,7 @@ function BacktestPage() {
           config: { ...commonConfig, direction },
           candles: dataset.candles,
           evidenceAt: dataset.evidenceAt,
+          fundingEvents: dataset.evidence.fundingEvents,
           settings,
         }),
       );
@@ -287,6 +288,10 @@ function BacktestPage() {
                       {confirmedResults.map((r) => <TableCell key={r.config.direction} className={cn("text-right tabular-nums", r.netReturnPct >= 0 ? "text-bull" : "text-bear")}>{formatPct(r.netReturnPct)}</TableCell>)}
                     </TableRow>
                     <TableRow>
+                      <TableCell>Funding PnL (USDT)</TableCell>
+                      {confirmedResults.map((r) => <TableCell key={r.config.direction} className={cn("text-right tabular-nums", r.totalFundingPnl >= 0 ? "text-bull" : "text-bear")}>{formatNumber(r.totalFundingPnl, 4)}</TableCell>}
+                    </TableRow>
+                    <TableRow>
                       <TableCell>Profit factor</TableCell>
                       {confirmedResults.map((r) => <TableCell key={r.config.direction} className="text-right tabular-nums">{r.profitFactor === null ? "∞" : formatNumber(r.profitFactor, 2)}</TableCell>)}
                     </TableRow>
@@ -326,7 +331,7 @@ function BacktestPage() {
                     </div>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Conservative model: stop is assumed first if stop and target touch in the same 15M candle. Fees and slippage are applied on entry and exit. Funding payments are not included in PnL.
+                    Conservative model: stop is assumed first if stop and target touch in the same 15M candle. Fees and slippage are applied on entry and exit. Funding cashflows are included where settlement timing is unambiguous; exit-candle settlements are excluded.
                   </p>
                 </div>
               )}
