@@ -138,46 +138,47 @@ async function fetchFundingRange(symbol: string, from: number, to: number): Prom
 
 interface RawOi { timestamp: number; sumOpenInterest: string; sumOpenInterestValue: string }
 
-/** Return a strictly advancing cursor even when Binance returns newest-first pages. */
-export function getNextOiCursor(
-  batch: Array<Pick<RawOi, "timestamp">>,
-  cursor: number,
-): number {
-  const newestTime = Math.max(...batch.map((row) => Number(row.timestamp)));
-  const next = newestTime + 1;
-  if (!Number.isFinite(newestTime) || next <= cursor)
-    throw new Error("Open-interest pagination did not advance");
-  return next;
+/** Keep each OI request within Binance's 500-record maximum (5m buckets). */
+const OI_BUCKET_MS = 5 * 60_000;
+const OI_PAGE_WINDOW_MS = 500 * OI_BUCKET_MS;
+
+export function getOiWindowEnd(cursor: number, to: number): number {
+  if (!Number.isFinite(cursor) || !Number.isFinite(to) || cursor > to)
+    throw new Error("Invalid open-interest time window");
+  return Math.min(to, cursor + OI_PAGE_WINDOW_MS - 1);
 }
 
 async function fetchOiRange(symbol: string, from: number, to: number): Promise<OpenInterestPoint[]> {
   const rows: OpenInterestPoint[] = [];
   let cursor = from;
+  // Use disjoint time windows instead of response-order pagination. Binance
+  // caps this endpoint at 500 records; a 500 x 5m window cannot exceed it.
   for (let page = 0; page < 70 && cursor <= to; page++) {
-    const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${to}&limit=500`;
+    const windowEnd = getOiWindowEnd(cursor, to);
+    const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${windowEnd}&limit=500`;
     const batch = await getHistoricalJson<RawOi[]>(url, binanceScheduler);
-    if (!batch.length) break;
-    // Binance may return a page in newest-first order. Advance from the
-    // greatest timestamp, not the final array element, and ignore overlap.
-    const pageRows = batch
-      .map((r) => ({
-        time: Number(r.timestamp),
-        openInterest: Number(r.sumOpenInterest),
-        openInterestValue: Number(r.sumOpenInterestValue),
-      }))
-      .filter((r) =>
-        Number.isFinite(r.time) &&
-        Number.isFinite(r.openInterest) &&
-        Number.isFinite(r.openInterestValue) &&
-        r.time >= from &&
-        r.time <= to
-      );
-    if (!pageRows.length) break;
-    rows.push(...pageRows);
-    cursor = getNextOiCursor(pageRows.map((r) => ({ timestamp: r.time })), cursor);
-    if (batch.length < 500) break;
+    if (batch.length) {
+      const pageRows = batch
+        .map((r) => ({
+          time: Number(r.timestamp),
+          openInterest: Number(r.sumOpenInterest),
+          openInterestValue: Number(r.sumOpenInterestValue),
+        }))
+        .filter((r) =>
+          Number.isFinite(r.time) &&
+          Number.isFinite(r.openInterest) &&
+          Number.isFinite(r.openInterestValue) &&
+          r.time >= cursor &&
+          r.time <= windowEnd
+        );
+      rows.push(...pageRows);
+    }
+    if (windowEnd >= to) break;
+    cursor = windowEnd + 1;
   }
-  return rows.sort((a, b) => a.time - b.time);
+  const byTime = new Map<number, OpenInterestPoint>();
+  for (const row of rows) byTime.set(row.time, row);
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
 interface RawMarkKline {
