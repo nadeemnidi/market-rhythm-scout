@@ -17,3 +17,14 @@ jobs:
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
+
+  live-market-data-smoke:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run smoke:confirmed
