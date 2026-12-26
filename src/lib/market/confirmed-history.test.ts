@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getHistoricalJson, getNextOiCursor } from "./confirmed-history";
+import { getHistoricalJson, getOiWindowEnd } from "./confirmed-history";
 import { RequestScheduler } from "./scheduler";
 
 function scheduler(fetchImpl: typeof fetch) {
@@ -53,18 +53,16 @@ describe("getHistoricalJson Binance host fallback", () => {
 });
 
 
-describe("Binance open-interest pagination", () => {
-  it("advances using the newest timestamp when a page is newest-first", () => {
-    expect(getNextOiCursor(
-      [{ timestamp: 1_000 }, { timestamp: 2_000 }, { timestamp: 3_000 }],
-      1_000,
-    )).toBe(3_001);
+describe("Binance open-interest time windows", () => {
+  it("caps each request at 500 five-minute records", () => {
+    expect(getOiWindowEnd(1_000, 10_000_000)).toBe(1_000 + 500 * 5 * 60_000 - 1);
   });
 
-  it("rejects a page that cannot advance beyond the current cursor", () => {
-    expect(() => getNextOiCursor(
-      [{ timestamp: 900 }, { timestamp: 999 }],
-      1_000,
-    )).toThrow("Open-interest pagination did not advance");
+  it("uses the requested end when the remaining window is shorter", () => {
+    expect(getOiWindowEnd(1_000, 100_000)).toBe(100_000);
+  });
+
+  it("rejects an invalid time window", () => {
+    expect(() => getOiWindowEnd(2_000, 1_000)).toThrow("Invalid open-interest time window");
   });
 });
