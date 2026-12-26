@@ -18,6 +18,9 @@
 - [x] Fix cross-exchange gate: one healthy independent venue is sufficient; optional adapter failure no longer blocks a valid peer
 - [x] Add regression coverage for one-venue success and zero-venue failure
 - [x] Add a CONFIRMED-only replay engine that calls the same evaluateConfirmed() gate on closed 5m/15m/1h/4h candles; missing historical evidence fails closed
-- [ ] Supply point-in-time historical funding/OI/OKX/Bybit evidence and wire the replay engine into the Backtest UI
-- [x] Validate current branch with typecheck, tests and production build (GitHub Actions passed; replay UI/data-provider integration remains pending)
+- [x] Add public historical downloader for Binance 5m/15m/1h/4h candles, mark-price/funding, OI, and OKX/Bybit 15m history; enforce point-in-time filtering
+- [x] Wire CONFIRMED replay into Backtest UI with BOTH/LONG/SHORT comparison and missing-evidence warnings
+- [x] Validate downloader + UI branch with GitHub Actions: typecheck, tests, production build all passed
+- [ ] Smoke-test public exchange endpoints in a browser session and verify real-data coverage for multiple symbols
+- [ ] Add funding cashflows to historical PnL (funding currently filters signals only)
 - [ ] 24/7 scheduled scanner: blocked until a persistent backend, cron, and durable event store are connected
