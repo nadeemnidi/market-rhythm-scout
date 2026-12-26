@@ -20,9 +20,11 @@ jobs:
       - run: bun run test
       - run: bun run build
 
+  # Live exchange APIs reject GitHub-hosted runner IPs (Binance HTTP 451, Bybit HTTP 403).
+  # Keep this opt-in for a runner/network that is permitted to access the exchanges.
   live-market-data-smoke:
+    if: ${{ vars.RUN_LIVE_MARKET_SMOKE == 'true' }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
