@@ -12,6 +12,8 @@ bun run test
 bun run build
 ```
 
+- Run a real-data, read-only 3-day replay smoke check for BTCUSDT, ETHUSDT, and SOLUSDT with `bun run smoke:confirmed`. GitHub Actions also runs this as a separate non-blocking job; it checks candle, funding, mark-price, OI, independent-venue coverage, and that the replay engine evaluates historical bars.
+
 ## Current data and alert behavior
 
 - Binance USD-M `exchangeInfo` supplies the dynamic TRADING USDT PERPETUAL universe. The browser scans it in bounded rotating batches, not all symbols simultaneously.
