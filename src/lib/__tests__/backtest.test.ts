@@ -5,7 +5,8 @@ import {
   haveConsistentDatasets,
   matchesDirectionFilter,
 } from "@/lib/backtest";
-import type { BacktestRunResult, Candle } from "@/lib/types";
+import type { BacktestRunResult } from "@/lib/backtest";
+import type { Candle } from "@/lib/types";
 
 const sampleCandles: Candle[] = [
   {
