@@ -434,7 +434,7 @@ function BacktestPage() {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="bt-equity">Starting equity</Label>
+            <Label htmlFor="bt-equity">Starting equity (USDT)</Label>
             <Input
               id="bt-equity"
               type="number"
