@@ -326,7 +326,7 @@ function BacktestPage() {
                     </div>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Conservative model: stop is assumed first if stop and target touch in the same 15M candle. Fees and slippage are applied on entry and exit.
+                    Conservative model: stop is assumed first if stop and target touch in the same 15M candle. Fees and slippage are applied on entry and exit. Funding payments are not included in PnL.
                   </p>
                 </div>
               )}
