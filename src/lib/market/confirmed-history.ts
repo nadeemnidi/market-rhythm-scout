@@ -118,10 +118,10 @@ async function fetchMarkPriceRange(symbol: string, from: number, to: number): Pr
   const rows: RawMarkKline[] = [];
   let cursor = from;
   for (let page = 0; page < 30 && cursor <= to; page++) {
-    const url = `${FAPI_BASE}/fapi/v1/markPriceKlines?symbol=${encodeURIComponent(symbol)}&interval=5m&startTime=${cursor}&endTime=${to}&limit=1500`;
+    const url = `${FAPI_BASE}/fapi/v1/markPriceKlines?symbol=${encodeURIComponent(symbol)}&interval=1m&startTime=${cursor}&endTime=${to}&limit=1500`;
     const batch = parseKlines(await getJson<unknown[][]>(url, binanceScheduler));
     if (!batch.length) break;
-    rows.push(...batch.map((c) => ({ time: c.time, markPrice: c.close })));
+    rows.push(...batch.map((c) => ({ time: c.closeTime ?? c.time + 60_000 - 1, markPrice: c.close })));
     const next = batch[batch.length - 1]!.time + 1;
     if (next <= cursor) throw new Error("Mark-price pagination did not advance");
     cursor = next;
