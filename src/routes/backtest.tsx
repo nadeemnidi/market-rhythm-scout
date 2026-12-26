@@ -174,6 +174,19 @@ function BacktestPage() {
       subtitle="Simulated historical calculation over the loaded candles. Entries fill at the next bar's open with your fee and slippage assumptions; if stop and target are touched in the same bar, the stop is assumed first. Results are not live trading performance."
       right={<DemoBadge isDemo={settings.dataSource === "demo"} />}
     >
+      <Card className="mb-6 border-amber-500/40">
+        <CardHeader>
+          <CardTitle className="text-sm">Research limitation — legacy score engine</CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">
+          This backtest currently uses the legacy single-timeframe score-based engine
+          (EMA, momentum, breakout/MACD trigger). It does not replay the CONFIRMED-only
+          sweep → displacement → BOS → retest strategy or its 5m/15m/1h/4h, derivatives,
+          and independent-venue evidence gates. Do not use these results to estimate the
+          live confirmed scanner's performance. A separate multi-timeframe confirmed-strategy
+          backtest is still required.
+        </CardContent>
+      </Card>
       <Card className="mb-6">
         <CardContent className="grid gap-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1.5">
