@@ -119,7 +119,7 @@ export function runBacktest({
       now: bar.time,
     });
 
-    if (!matchesDirectionFilter(signal.direction, directionFilter) || !signal.levels) {
+    if (signal.direction === "WAIT" || !matchesDirectionFilter(signal.direction, directionFilter) || !signal.levels) {
       i++;
       continue;
     }
