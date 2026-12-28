@@ -26,13 +26,16 @@ BATCH_SIZE = 40
 HEALTH_STALE_MS = 3 * 60 * 1000
 MAX_SIGNALS = 200
 
+# Local files must be copied into the image before subsequent build commands.
+# Without copy=True Modal mounts them at container startup, which is incompatible
+# with running npm install as a later image build step.
 image = (
     modal.Image.from_registry("node:22-bookworm-slim", add_python="3.12")
     .pip_install("fastapi")
     .add_local_dir("src", remote_path="/root/project/src", copy=True)
     .add_local_dir("cloud", remote_path="/root/project/cloud", copy=True)
-    .add_local_file("tsconfig.json", remote_path="/root/project/tsconfig.json")
-    .add_local_file("package.json", remote_path="/root/project/package.json")
+    .add_local_file("tsconfig.json", remote_path="/root/project/tsconfig.json", copy=True)
+    .add_local_file("package.json", remote_path="/root/project/package.json", copy=True)
     .run_commands(
         "npm install --prefix /root/project/cloud/runtime --no-audit --no-fund",
         "ln -s /root/project/cloud/runtime/node_modules /root/project/node_modules",
