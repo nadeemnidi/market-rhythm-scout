@@ -48,8 +48,10 @@ async function main() {
     bybitError: bybitResult.status === "rejected" ? message(bybitResult.reason) : null,
   };
 
+  if (ranked.length === 0) throw new Error("Binance returned an empty USDT perpetual universe");
   const batchSize = Math.max(1, Math.min(args.batchSize ?? 40, ranked.length));
-  const start = ((Math.trunc(args.cursor) % ranked.length) + ranked.length) % ranked.length;
+  const rawCursor = Number.isFinite(args.cursor) ? Math.trunc(args.cursor) : 0;
+  const start = ((rawCursor % ranked.length) + ranked.length) % ranked.length;
   const batch = Array.from({ length: batchSize }, (_, i) => ranked[(start + i) % ranked.length]!);
   const evaluations = await Promise.all(
     batch.map((symbol) => scanSymbol(symbol, shared, DEFAULT_ENGINE_SETTINGS)),
