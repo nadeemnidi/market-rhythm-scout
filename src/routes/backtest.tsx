@@ -31,7 +31,7 @@ import {
 } from "@/lib/backtest";
 import { closedOnly } from "@/lib/market/candles";
 import { downloadConfirmedHistoricalDataset } from "@/lib/market/confirmed-history";
-import { runConfirmedReplay, type ConfirmedReplayResult } from "@/lib/backtest/confirmed-replay";
+import type { ConfirmedReplayResult } from "@/lib/backtest/confirmed-replay";
 import { formatNumber, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { getDataSource } from "@/lib/market";
 import { useSettings } from "@/lib/settings-store";
@@ -103,6 +103,7 @@ function BacktestPage() {
   const [running, setRunning] = useState(false);
   const [comparisonResults, setComparisonResults] = useState<BacktestRunResult[]>([]);
   const [confirmedRunning, setConfirmedRunning] = useState(false);
+  const [confirmedProgress, setConfirmedProgress] = useState("Preparing replay…");
   const [confirmedResults, setConfirmedResults] = useState<ConfirmedReplayResult[]>([]);
   const [confirmedMeta, setConfirmedMeta] = useState<{
     from: number; to: number; candleCounts: Record<Timeframe, number>; warnings: string[];
@@ -182,6 +183,7 @@ function BacktestPage() {
       return;
     }
     setConfirmedRunning(true);
+    setConfirmedProgress("Downloading historical candles and evidence…");
     try {
       const fromMs = Date.parse(`${from}T00:00:00.000Z`);
       const toMs = Date.parse(`${to}T23:59:59.999Z`);
@@ -196,15 +198,41 @@ function BacktestPage() {
         from: dataset.from,
         to: dataset.to,
       };
-      const next = DIRECTION_FILTERS.map((direction) =>
-        runConfirmedReplay({
-          config: { ...commonConfig, direction },
-          candles: dataset.candles,
-          evidenceAt: dataset.evidenceAt,
-          fundingEvents: dataset.evidence.fundingEvents ?? [],
+      setConfirmedProgress("Calculating BOTH / LONG / SHORT in background…");
+      const next = await new Promise<ConfirmedReplayResult[]>((resolve, reject) => {
+        const worker = new Worker(
+          new URL("../workers/confirmed-replay.worker.ts", import.meta.url),
+          { type: "module" },
+        );
+        worker.onmessage = (event: MessageEvent<
+          | { type: "progress"; direction: string }
+          | { type: "complete"; results: ConfirmedReplayResult[] }
+          | { type: "error"; message: string }
+        >) => {
+          if (event.data.type === "progress") {
+            setConfirmedProgress(`Calculating ${event.data.direction}…`);
+          } else if (event.data.type === "complete") {
+            worker.terminate();
+            resolve(event.data.results);
+          } else {
+            worker.terminate();
+            reject(new Error(event.data.message));
+          }
+        };
+        worker.onerror = (event) => {
+          worker.terminate();
+          reject(new Error(event.message || "Background replay worker failed"));
+        };
+        worker.postMessage({
+          dataset: {
+            candles: dataset.candles,
+            evidence: dataset.evidence,
+          },
+          commonConfig,
           settings,
-        }),
-      );
+          directions: DIRECTION_FILTERS,
+        });
+      });
       setConfirmedResults(next);
       setConfirmedMeta({
         from: dataset.from,
@@ -232,8 +260,7 @@ function BacktestPage() {
   return (
     <AppShell
       title="Backtest"
-      subtitle="Simulated historical calculation over the loaded candles. Entries fill at the next bar's open with your fee and slippage assumptions; if stop and target are touched in the same bar, the stop is assumed first. Results are not live trading performance."
-      right={<DemoBadge isDemo={settings.dataSource === "demo"} />}
+      subtitle="Simulated historical calculation over the loaded candles. Entries fill at the next bar's open with your fee and slippage assumptions; if stop and target are touched in the same bar, the stop is assumed first. Results are not live trading performance."      right={<DemoBadge isDemo={settings.dataSource === "demo"} />}
     >
       <Card className="mb-6 border-primary/40">
         <CardHeader>
@@ -248,7 +275,7 @@ function BacktestPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Button onClick={handleRunConfirmed} disabled={confirmedRunning}>
               <FlaskConical className="size-4" />
-              {confirmedRunning ? "Downloading & replaying…" : "Run CONFIRMED replay (3 directions)"}
+              {confirmedRunning ? confirmedProgress : "Run CONFIRMED replay (3 directions)"}
             </Button>
             <span className="text-xs text-muted-foreground">
               Maximum historical window: 30 days (Binance public OI history limit).
@@ -517,8 +544,7 @@ function BacktestPage() {
                     <TableRow>
                       <TableCell>Max drawdown</TableCell>
                       {comparisonResults.map((r) => (
-                        <TableCell
-                          key={r.directionFilter}
+                        <TableCell                          key={r.directionFilter}
                           className="text-right tabular-nums text-bear"
                         >
                           -{formatNumber(r.maxDrawdownPct, 2)}%
