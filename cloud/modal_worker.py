@@ -28,9 +28,11 @@ MAX_SIGNALS = 200
 
 image = (
     modal.Image.from_registry("node:22-bookworm-slim", add_python="3.12")
+    .pip_install("fastapi")
     .add_local_dir("src", remote_path="/root/project/src", copy=True)
     .add_local_dir("cloud", remote_path="/root/project/cloud", copy=True)
     .add_local_file("tsconfig.json", remote_path="/root/project/tsconfig.json")
+    .add_local_file("package.json", remote_path="/root/project/package.json")
     .run_commands(
         "npm install --prefix /root/project/cloud/runtime --no-audit --no-fund",
         "ln -s /root/project/cloud/runtime/node_modules /root/project/node_modules",
@@ -45,13 +47,15 @@ def _health_payload() -> dict[str, Any]:
     now = int(time.time() * 1000)
     health = state.get("health", {})
     last_success = health.get("lastSuccessAt")
-    connected = bool(last_success and now - last_success <= HEALTH_STALE_MS)
-    status = "ok" if connected and not health.get("lastError") else "degraded"
+    fresh = bool(last_success and now - last_success <= HEALTH_STALE_MS)
+    venue_errors = health.get("venueErrors") or {}
+    degraded_evidence = any(venue_errors.values())
+    status = "ok" if fresh and not health.get("lastError") and not degraded_evidence else "degraded"
     if not last_success:
         status = "starting"
     return {
         "status": status,
-        "connected": connected,
+        "connected": fresh,
         "startedAt": health.get("startedAt", now),
         "lastEventAt": health.get("lastEventAt"),
         "lastSignalAt": health.get("lastSignalAt"),
@@ -140,12 +144,18 @@ def scheduled_scan() -> dict[str, Any]:
 
 
 @app.function(image=image)
-@modal.fastapi_endpoint(method="GET")
-def monitor_health() -> dict[str, Any]:
-    return _health_payload()
+@modal.asgi_app()
+def monitor_api():
+    from fastapi import FastAPI
 
+    web = FastAPI(title="Market Rhythm Scout Monitor", docs_url=None, redoc_url=None)
 
-@app.function(image=image)
-@modal.fastapi_endpoint(method="GET")
-def monitor_signals() -> dict[str, Any]:
-    return {"signals": state.get("signals", [])}
+    @web.get("/health")
+    def health():
+        return _health_payload()
+
+    @web.get("/signals")
+    def signals():
+        return {"signals": state.get("signals", [])}
+
+    return web
