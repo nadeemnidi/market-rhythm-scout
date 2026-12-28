@@ -136,48 +136,27 @@ async function fetchFundingRange(symbol: string, from: number, to: number): Prom
   return rows.sort((a, b) => a.time - b.time);
 }
 
-interface RawOi { timestamp: number; sumOpenInterest: string; sumOpenInterestValue: string }
-
-/** Return a strictly advancing cursor even when Binance returns newest-first pages. */
-export function getNextOiCursor(
-  batch: Array<Pick<RawOi, "timestamp">>,
-  cursor: number,
-): number {
-  const newestTime = Math.max(...batch.map((row) => Number(row.timestamp)));
-  const next = newestTime + 1;
-  if (!Number.isFinite(newestTime) || next <= cursor)
-    throw new Error("Open-interest pagination did not advance");
-  return next;
-}
-
 async function fetchOiRange(symbol: string, from: number, to: number): Promise<OpenInterestPoint[]> {
-  const rows: OpenInterestPoint[] = [];
-  let cursor = from;
-  for (let page = 0; page < 70 && cursor <= to; page++) {
-    const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${to}&limit=500`;
-    const batch = await getHistoricalJson<RawOi[]>(url, binanceScheduler);
-    if (!batch.length) break;
-    // Binance may return a page in newest-first order. Advance from the
-    // greatest timestamp, not the final array element, and ignore overlap.
-    const pageRows = batch
-      .map((r) => ({
-        time: Number(r.timestamp),
-        openInterest: Number(r.sumOpenInterest),
-        openInterestValue: Number(r.sumOpenInterestValue),
-      }))
-      .filter((r) =>
-        Number.isFinite(r.time) &&
-        Number.isFinite(r.openInterest) &&
-        Number.isFinite(r.openInterestValue) &&
-        r.time >= from &&
-        r.time <= to
-      );
-    if (!pageRows.length) break;
-    rows.push(...pageRows);
-    cursor = getNextOiCursor(pageRows.map((r) => ({ timestamp: r.time })), cursor);
-    if (batch.length < 500) break;
+  const params = new URLSearchParams({
+    symbol,
+    from: String(from),
+    to: String(to),
+  });
+  const response = await fetch(`/api/historical-oi?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  const payload = await response.json() as {
+    rows?: OpenInterestPoint[];
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error ?? `Historical OI proxy failed (HTTP ${response.status})`);
   }
-  return rows.sort((a, b) => a.time - b.time);
+  if (!Array.isArray(payload.rows)) {
+    throw new Error("Historical OI proxy returned an invalid response");
+  }
+  return payload.rows;
 }
 
 interface RawMarkKline {
@@ -291,13 +270,20 @@ export async function downloadConfirmedHistoricalDataset(input: {
   const marks = markResult.status === "fulfilled" ? markResult.value : [];
   const oi = oiResult.status === "fulfilled" ? oiResult.value : [];
   if (fundingResult.status === "rejected") warnings.push(`Binance funding: ${String(fundingResult.reason)}`);
+  else if (funding.length === 0) warnings.push("Binance funding: endpoint returned no rows for the requested period");
   if (markResult.status === "rejected") warnings.push(`Binance mark price: ${String(markResult.reason)}`);
+  else if (marks.length === 0) warnings.push("Binance mark price: endpoint returned no rows for the requested period");
   if (oiResult.status === "rejected") warnings.push(`Binance OI: ${String(oiResult.reason)}`);
+  else if (oi.length === 0) warnings.push("Binance OI: endpoint returned no rows for the requested period");
 
   const premium = combinePremium(marks, funding, symbol);
+  if (funding.length > 0 && marks.length > 0 && premium.length === 0) {
+    warnings.push("Binance premium evidence: no overlapping historical funding and mark-price observations");
+  }
   const venues: HistoricalVenueSeries[] = [];
   if (okxResult.status === "fulfilled") {
     venues.push({ venue: "okx", instrument: `${base}-USDT-SWAP`, candles: okxResult.value });
+    if (okxResult.value.length === 0) warnings.push("OKX: endpoint returned no closed 15m candles for the requested period");
   } else {
     const message = String(okxResult.reason);
     warnings.push(`OKX: ${message}`);
@@ -305,6 +291,7 @@ export async function downloadConfirmedHistoricalDataset(input: {
   }
   if (bybitResult.status === "fulfilled") {
     venues.push({ venue: "bybit", instrument: symbol, candles: bybitResult.value });
+    if (bybitResult.value.length === 0) warnings.push("Bybit: endpoint returned no closed 15m candles for the requested period");
   } else {
     const message = String(bybitResult.reason);
     warnings.push(`Bybit: ${message}`);

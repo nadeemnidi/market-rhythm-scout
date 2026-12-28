@@ -57,18 +57,37 @@ export interface HistoricalEvidenceSeries {
  * Every returned item is filtered to timestamps at or before asOf; future
  * records are never visible to the replay evaluator.
  */
+function upperBoundBy<T>(items: T[], value: number, timestamp: (item: T) => number, inclusive: boolean): number {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const time = timestamp(items[mid]!);
+    if (inclusive ? time <= value : time < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/**
+ * Indexed point-in-time lookup. Inputs are normalized/sorted once by the
+ * downloader. Binary search avoids filtering and sorting entire 30-day
+ * evidence arrays for every 15m decision bar.
+ */
 export function createHistoricalEvidenceLookup(series: HistoricalEvidenceSeries): HistoricalEvidenceAt {
   return (asOf) => {
-    const premium = series.premium
-      .filter((point) => point.time <= asOf)
-      .reduce<PremiumIndex | null>((latest, point) => !latest || point.time > latest.time ? point : latest, null);
-    const oiHist = series.openInterest
-      .filter((point) => point.time <= asOf)
-      .sort((a, b) => a.time - b.time);
+    const premiumIndex = upperBoundBy(series.premium, asOf, (point) => point.time, true) - 1;
+    const premium = premiumIndex >= 0 ? series.premium[premiumIndex]! : null;
+
+    const oiEnd = upperBoundBy(series.openInterest, asOf, (point) => point.time, true);
+    const oiStart = Math.max(0, oiEnd - 13);
+    const oiHist = series.openInterest.slice(oiStart, oiEnd);
+
     const venues: VenueEvidence[] = series.venues.map((venue) => {
-      const closed = venue.candles
-        .filter((candle) => candleCloseTime(candle, "15m") < asOf)
-        .sort((a, b) => a.time - b.time);
+      const end = upperBoundBy(venue.candles, asOf, (candle) => candleCloseTime(candle, "15m"), false);
+      // Health checks only need the most recent 30 bars; retain 60 to leave
+      // headroom for feed-gap checks without copying the full venue history.
+      const closed = venue.candles.slice(Math.max(0, end - 60), end);
       return {
         venue: venue.venue,
         instrument: venue.instrument,
@@ -81,7 +100,7 @@ export function createHistoricalEvidenceLookup(series: HistoricalEvidenceSeries)
       derivatives: {
         premium,
         premiumError: premium ? null : series.premiumError ?? "no historical premium/funding observation at or before decision time",
-        oiHist: oiHist.length ? oiHist.slice(-13) : null,
+        oiHist: oiHist.length ? oiHist : null,
         oiError: oiHist.length ? null : series.openInterestError ?? "no historical open-interest observation at or before decision time",
       },
       venues,
@@ -187,6 +206,16 @@ export function runConfirmedReplay(input: {
   let evidenceMissingBars = 0;
   let nextAvailableIndex = 0;
 
+  // Advance candle cursors as decision time moves forward. The previous
+  // implementation filtered every complete timeframe array on every 15m bar,
+  // repeatedly allocating/copying the same historical prefixes.
+  const closedCandles: Record<Timeframe, Candle[]> = {
+    "5m": [], "15m": [], "1h": [], "4h": [],
+  };
+  const candleCursors: Record<Timeframe, number> = {
+    "5m": 0, "15m": 0, "1h": 0, "4h": 0,
+  };
+
   for (let i = 0; i < m15.length - 1; i++) {
     const decisionBar = m15[i]!;
     const asOf = candleCloseTime(decisionBar, "15m") + 1;
@@ -196,7 +225,14 @@ export function runConfirmedReplay(input: {
 
     const tfs = {} as Record<Timeframe, { candles: Candle[]; health: ReturnType<typeof feedHealth> }>;
     for (const tf of TFS) {
-      const closed = candles[tf].filter((c) => candleCloseTime(c, tf) < asOf);
+      const source = candles[tf];
+      let cursor = candleCursors[tf];
+      while (cursor < source.length && candleCloseTime(source[cursor]!, tf) < asOf) {
+        closedCandles[tf].push(source[cursor]!);
+        cursor++;
+      }
+      candleCursors[tf] = cursor;
+      const closed = closedCandles[tf];
       tfs[tf] = {
         candles: closed,
         health: feedHealth({ candles: closed, tf, now: asOf, minCandles: MINIMUMS[tf] }),

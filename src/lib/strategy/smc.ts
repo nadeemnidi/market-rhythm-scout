@@ -21,12 +21,25 @@ export interface Sweep {
  */
 export function detectSweeps(candles: Candle[], swings: SwingPoint[], lookback = 3): Sweep[] {
   const out: Sweep[] = [];
+  // Swings are returned chronologically. Advance two cursors instead of
+  // allocating/filtering the entire swing list for every candle.
+  const lows = swings.filter((s) => s.kind === "low");
+  const highs = swings.filter((s) => s.kind === "high");
+  let lowCursor = 0;
+  let highCursor = 0;
+  let lastLow: SwingPoint | undefined;
+  let lastHigh: SwingPoint | undefined;
+
   for (let i = 1; i < candles.length; i++) {
+    while (lowCursor < lows.length && lows[lowCursor]!.index + lookback < i) {
+      lastLow = lows[lowCursor]!;
+      lowCursor++;
+    }
+    while (highCursor < highs.length && highs[highCursor]!.index + lookback < i) {
+      lastHigh = highs[highCursor]!;
+      highCursor++;
+    }
     const c = candles[i]!;
-    const priorLows = swings.filter((s) => s.kind === "low" && s.index + lookback < i);
-    const priorHighs = swings.filter((s) => s.kind === "high" && s.index + lookback < i);
-    const lastLow = priorLows[priorLows.length - 1];
-    const lastHigh = priorHighs[priorHighs.length - 1];
     if (lastLow && c.low < lastLow.price && c.close > lastLow.price)
       out.push({ side: "bull", index: i, level: lastLow.price, extreme: c.low });
     if (lastHigh && c.high > lastHigh.price && c.close < lastHigh.price)
@@ -58,21 +71,31 @@ export interface StructureBreak {
  */
 export function detectStructureBreaks(candles: Candle[], swings: SwingPoint[], lookback = 3): StructureBreak[] {
   const out: StructureBreak[] = [];
-  const used = new Set<number>();
+  // Keep only the latest unbroken confirmed swing of each type on a stack.
+  // This is equivalent to filtering + reversing the complete swing list on
+  // every candle, but advances each swing only once.
+  const highs: SwingPoint[] = [];
+  const lows: SwingPoint[] = [];
+  let swingCursor = 0;
   let lastSide: Side | null = null;
+
   for (let i = 1; i < candles.length; i++) {
+    while (swingCursor < swings.length && swings[swingCursor]!.index + lookback < i) {
+      const swing = swings[swingCursor]!;
+      (swing.kind === "high" ? highs : lows).push(swing);
+      swingCursor++;
+    }
     const c = candles[i]!;
     const prev = candles[i - 1]!;
-    const confirmed = swings.filter((s) => s.index + lookback < i && !used.has(s.index));
-    const high = [...confirmed].reverse().find((s) => s.kind === "high");
-    const low = [...confirmed].reverse().find((s) => s.kind === "low");
+    const high = highs[highs.length - 1];
+    const low = lows[lows.length - 1];
     let br: StructureBreak | null = null;
     if (high && c.close > high.price && prev.close <= high.price)
       br = { kind: lastSide === "bear" ? "CHoCH" : "BOS", side: "bull", index: i, level: high.price, swingIndex: high.index };
     else if (low && c.close < low.price && prev.close >= low.price)
       br = { kind: lastSide === "bull" ? "CHoCH" : "BOS", side: "bear", index: i, level: low.price, swingIndex: low.index };
     if (br) {
-      used.add(br.swingIndex);
+      (br.side === "bull" ? highs : lows).pop();
       lastSide = br.side;
       out.push(br);
     }
