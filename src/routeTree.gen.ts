@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as ApiHistoricalOiRouteImport } from './routes/api.historical-oi'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BacktestRouteImport } from './routes/backtest'
 import { Route as HistoryRouteImport } from './routes/history'
@@ -17,6 +18,11 @@ import { Route as ScannerRouteImport } from './routes/scanner'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignalsSymbolRouteImport } from './routes/signals.$symbol'
 
+const ApiHistoricalOiRoute = ApiHistoricalOiRouteImport.update({
+  id: '/api/historical-oi',
+  path: '/api/historical-oi',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
@@ -54,6 +60,7 @@ const SignalsSymbolRoute = SignalsSymbolRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
+  '/api/historical-oi': typeof ApiHistoricalOiRoute
   '/': typeof IndexRoute
   '/backtest': typeof BacktestRoute
   '/history': typeof HistoryRoute
@@ -63,6 +70,7 @@ export interface FileRoutesByFullPath {
   '/signals/$symbol': typeof SignalsSymbolRoute
 }
 export interface FileRoutesByTo {
+  '/api/historical-oi': typeof ApiHistoricalOiRoute
   '/': typeof IndexRoute
   '/backtest': typeof BacktestRoute
   '/history': typeof HistoryRoute
@@ -72,6 +80,7 @@ export interface FileRoutesByTo {
   '/signals/$symbol': typeof SignalsSymbolRoute
 }
 export interface FileRoutesById {
+  '/api/historical-oi': typeof ApiHistoricalOiRoute
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/backtest': typeof BacktestRoute
@@ -85,6 +94,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/api/historical-oi'
     | '/backtest'
     | '/history'
     | '/monitor'
@@ -94,6 +104,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/api/historical-oi'
     | '/backtest'
     | '/history'
     | '/monitor'
@@ -102,6 +113,7 @@ export interface FileRouteTypes {
     | '/signals/$symbol'
   id:
     | '__root__'
+    | '/api/historical-oi'
     | '/'
     | '/backtest'
     | '/history'
@@ -112,6 +124,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  ApiHistoricalOiRoute: typeof ApiHistoricalOiRoute
   IndexRoute: typeof IndexRoute
   BacktestRoute: typeof BacktestRoute
   HistoryRoute: typeof HistoryRoute
@@ -123,6 +136,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/api/historical-oi': {
+      id: '/api/historical-oi'
+      path: '/api/historical-oi'
+      fullPath: '/api/historical-oi'
+      preLoaderRoute: typeof ApiHistoricalOiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
@@ -176,6 +196,7 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
+  ApiHistoricalOiRoute: ApiHistoricalOiRoute,
   IndexRoute: IndexRoute,
   BacktestRoute: BacktestRoute,
   HistoryRoute: HistoryRoute,
