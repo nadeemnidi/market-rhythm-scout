@@ -206,6 +206,16 @@ export function runConfirmedReplay(input: {
   let evidenceMissingBars = 0;
   let nextAvailableIndex = 0;
 
+  // Advance candle cursors as decision time moves forward. The previous
+  // implementation filtered every complete timeframe array on every 15m bar,
+  // repeatedly allocating/copying the same historical prefixes.
+  const closedCandles: Record<Timeframe, Candle[]> = {
+    "5m": [], "15m": [], "1h": [], "4h": [],
+  };
+  const candleCursors: Record<Timeframe, number> = {
+    "5m": 0, "15m": 0, "1h": 0, "4h": 0,
+  };
+
   for (let i = 0; i < m15.length - 1; i++) {
     const decisionBar = m15[i]!;
     const asOf = candleCloseTime(decisionBar, "15m") + 1;
@@ -215,7 +225,14 @@ export function runConfirmedReplay(input: {
 
     const tfs = {} as Record<Timeframe, { candles: Candle[]; health: ReturnType<typeof feedHealth> }>;
     for (const tf of TFS) {
-      const closed = candles[tf].filter((c) => candleCloseTime(c, tf) < asOf);
+      const source = candles[tf];
+      let cursor = candleCursors[tf];
+      while (cursor < source.length && candleCloseTime(source[cursor]!, tf) < asOf) {
+        closedCandles[tf].push(source[cursor]!);
+        cursor++;
+      }
+      candleCursors[tf] = cursor;
+      const closed = closedCandles[tf];
       tfs[tf] = {
         candles: closed,
         health: feedHealth({ candles: closed, tf, now: asOf, minCandles: MINIMUMS[tf] }),
