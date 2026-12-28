@@ -25,16 +25,28 @@ bun run build
 - The Scanner and optional external Monitor pages need an active supported browser context for notifications. Closing the browser is not a reliable alert path.
 - CoinGlass, Coinalyze, TradingView, Bookmap, TradingLite, and Telegram remain unconnected/disabled as shown in Settings.
 
-## 24/7 scanning status and prerequisites
+## Scheduled cloud scanner (Modal)
 
-**A server-side scheduled scanner is not implemented or connected.** The TanStack server entry handles requests, but this project has no connected database, cron scheduler, durable signal-event store, or always-on worker. The `/monitor` page only displays self-reported `/health` and `/signals` responses from an optional external URL; no worker is bundled.
+A Modal worker implementation is included in `cloud/`, but it is **not active until you deploy it to your Modal workspace**. It reuses the existing TypeScript `scanSymbol()` and `evaluateConfirmed()` logic rather than maintaining a second copy of the strategy.
 
-Before claiming 24/7 monitoring, connect either a supported persistent backend with scheduled jobs and durable storage, or provision an external always-on VPS/container runtime. Then implement:
+### Deploy
 
-1. A scheduled job that discovers the Binance universe, scans with bounded concurrency and request-weight budgets, and uses the same `closedOnly()` and `evaluateConfirmed()` gates as the browser.
-2. A durable `signal_events` store with a unique key on symbol, direction, timeframe, trigger-candle time, and break level. Insert only CONFIRMED events and suppress duplicates at the database boundary.
-3. A health store containing last scheduled run, last successful run, last market timestamp, per-venue freshness/errors, and scheduler lag. The UI must mark old health data STALE rather than treating a reachable endpoint as healthy.
-4. Read-only health/signal endpoints and UI polling. Public exchange endpoints need no API credentials. Any future private provider credentials must be server-side secrets, never browser environment variables.
-5. End-to-end tests on the deployed scheduler, restart recovery, duplicate delivery, stale/missing venue data, and browser permission behavior before enabling production claims.
+From the repository root, with the Modal CLI authenticated:
 
-No paid resource, exchange credential, deployment, or publish step is required for the current browser-based scanner.
+```sh
+python -m modal deploy cloud/modal_worker.py
+```
+
+The app runs one scheduled batch every minute, scanning 40 symbols in a rotating, quote-volume-ranked Binance USDT perpetual universe. With roughly 520 listed contracts, one full rotation takes about 13 minutes. It fetches 5m/15m/1h/4h closed candles, and only requests OI and independent venue evidence for candidates that pass the initial strategy gates. Binance, OKX and Bybit access is public and read-only; no exchange API key is needed.
+
+Modal stores the scan cursor, recent confirmed signal cards (up to 200), and health state in a named Modal Dict. The deployed `monitor_api` exposes both `/health` and `/signals` on the same URL. Copy that endpoint's base URL from the Modal deploy output into **Settings → Monitor URL** in the dashboard. The Monitor page polls the endpoints every 15 seconds.
+
+### Important limits
+
+- Deployment is a separate action; adding these files to GitHub does not start a cloud worker. Do not report the scanner as live until Modal shows the scheduled app running and its `/health` endpoint reports fresh data.
+- A 40-symbol batch per minute is a rotating scan, not a simultaneous scan of every coin. At the current approximate universe size, a symbol is revisited around every 13 minutes; this is not ideal for very fast scalping and must be evaluated before relying on alerts.
+- The worker emits only explicit `CONFIRMED` LONG/SHORT results. Missing/stale Binance data, derivatives, or independent venue evidence fails closed. It does not place trades or guarantee profitable signals.
+- Browser notifications still require the dashboard to be open and permission granted. Modal scanning itself continues independently of the browser.
+- Modal Dict entries expire after seven days without access; the scheduled worker and monitor polling keep the state active. This is a lightweight signal cache, not a substitute for a long-term trading journal/database.
+- No Telegram credentials are configured by this worker. It does not send Telegram messages.
+- Modal usage is subject to the workspace's current compute credits and limits. No payment method is added by this code; check the Modal dashboard before deploying if free-credit usage is a hard constraint.
