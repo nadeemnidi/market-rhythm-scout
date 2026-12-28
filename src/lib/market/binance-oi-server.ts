@@ -30,7 +30,7 @@ const MAX_PAGES = 24;
 
 async function fetchOiPage(
   symbol: string,
-  to: number,
+  endTime: number,
   fetchImpl: typeof fetch,
 ): Promise<RawOiPoint[]> {
   const failures: string[] = [];
@@ -39,34 +39,38 @@ async function fetchOiPage(
     url.search = new URLSearchParams({
       symbol,
       period: "5m",
-      endTime: String(to),
+      endTime: String(endTime),
       limit: String(PAGE_SIZE),
     }).toString();
 
+    let response: Response;
     try {
-      const response = await fetchImpl(url.toString(), {
+      response = await fetchImpl(url.toString(), {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(15_000),
       });
-      if (response.ok) {
-        const payload: unknown = await response.json();
-        if (!Array.isArray(payload)) {
-          throw new Error("Binance OI endpoint returned a non-array response");
-        }
-        return payload as RawOiPoint[];
-      }
-      const failure = `${host}: HTTP ${response.status}`;
-      failures.push(failure);
-      if (![403, 451, 500, 502, 503, 504].includes(response.status)) {
-        throw new Error(failure);
-      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      failures.push(`${host}: ${message}`);
-      if (message.includes("HTTP 400") || message.includes("HTTP 418") || message.includes("HTTP 429")) {
-        throw error;
-      }
+      failures.push(`${host}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
     }
+
+    if (!response.ok) {
+      const failure = `${host}: HTTP ${response.status}`;
+      if ([403, 418, 429].includes(response.status)) throw new Error(failure);
+      failures.push(failure);
+      if ([400, 401, 404].includes(response.status)) throw new Error(failure);
+      continue;
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      failures.push(`${host}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    if (Array.isArray(payload)) return payload as RawOiPoint[];
+    failures.push(`${host}: Binance OI endpoint returned a non-array response`);
   }
   throw new Error(`All Binance OI hosts failed: ${failures.join(" | ")}`);
 }
@@ -85,8 +89,8 @@ export async function fetchHistoricalOi(
   if (to > Date.now() + 60_000) throw new Error("OI end time cannot be in the future");
 
   const byTime = new Map<number, HistoricalOiPoint>();
-  // Walk backwards from the newest page. Binance OI history is most-recent-first;
-  // advancing startTime from the newest timestamp can skip older history.
+  // Binance OI history is most-recent-first. Walk backwards from endTime
+  // using the oldest timestamp in each page; never skip older records.
   let cursorEnd = to;
   for (let page = 0; page < MAX_PAGES && cursorEnd >= from; page++) {
     const batch = await fetchOiPage(symbol, cursorEnd, fetchImpl);
