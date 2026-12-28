@@ -270,13 +270,20 @@ export async function downloadConfirmedHistoricalDataset(input: {
   const marks = markResult.status === "fulfilled" ? markResult.value : [];
   const oi = oiResult.status === "fulfilled" ? oiResult.value : [];
   if (fundingResult.status === "rejected") warnings.push(`Binance funding: ${String(fundingResult.reason)}`);
+  else if (funding.length === 0) warnings.push("Binance funding: endpoint returned no rows for the requested period");
   if (markResult.status === "rejected") warnings.push(`Binance mark price: ${String(markResult.reason)}`);
+  else if (marks.length === 0) warnings.push("Binance mark price: endpoint returned no rows for the requested period");
   if (oiResult.status === "rejected") warnings.push(`Binance OI: ${String(oiResult.reason)}`);
+  else if (oi.length === 0) warnings.push("Binance OI: endpoint returned no rows for the requested period");
 
   const premium = combinePremium(marks, funding, symbol);
+  if (funding.length > 0 && marks.length > 0 && premium.length === 0) {
+    warnings.push("Binance premium evidence: no overlapping historical funding and mark-price observations");
+  }
   const venues: HistoricalVenueSeries[] = [];
   if (okxResult.status === "fulfilled") {
     venues.push({ venue: "okx", instrument: `${base}-USDT-SWAP`, candles: okxResult.value });
+    if (okxResult.value.length === 0) warnings.push("OKX: endpoint returned no closed 15m candles for the requested period");
   } else {
     const message = String(okxResult.reason);
     warnings.push(`OKX: ${message}`);
@@ -284,6 +291,7 @@ export async function downloadConfirmedHistoricalDataset(input: {
   }
   if (bybitResult.status === "fulfilled") {
     venues.push({ venue: "bybit", instrument: symbol, candles: bybitResult.value });
+    if (bybitResult.value.length === 0) warnings.push("Bybit: endpoint returned no closed 15m candles for the requested period");
   } else {
     const message = String(bybitResult.reason);
     warnings.push(`Bybit: ${message}`);
