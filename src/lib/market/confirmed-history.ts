@@ -136,20 +136,6 @@ async function fetchFundingRange(symbol: string, from: number, to: number): Prom
   return rows.sort((a, b) => a.time - b.time);
 }
 
-interface RawOi { timestamp: number; sumOpenInterest: string; sumOpenInterestValue: string }
-
-/** Return a strictly advancing cursor even when Binance returns newest-first pages. */
-export function getNextOiCursor(
-  batch: Array<Pick<RawOi, "timestamp">>,
-  cursor: number,
-): number {
-  const newestTime = Math.max(...batch.map((row) => Number(row.timestamp)));
-  const next = newestTime + 1;
-  if (!Number.isFinite(newestTime) || next <= cursor)
-    throw new Error("Open-interest pagination did not advance");
-  return next;
-}
-
 async function fetchOiRange(symbol: string, from: number, to: number): Promise<OpenInterestPoint[]> {
   const params = new URLSearchParams({
     symbol,
