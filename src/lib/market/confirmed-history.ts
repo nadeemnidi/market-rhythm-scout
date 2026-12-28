@@ -151,33 +151,26 @@ export function getNextOiCursor(
 }
 
 async function fetchOiRange(symbol: string, from: number, to: number): Promise<OpenInterestPoint[]> {
-  const rows: OpenInterestPoint[] = [];
-  let cursor = from;
-  for (let page = 0; page < 70 && cursor <= to; page++) {
-    const url = `${FAPI_BASE}/futures/data/openInterestHist?symbol=${encodeURIComponent(symbol)}&period=5m&startTime=${cursor}&endTime=${to}&limit=500`;
-    const batch = await getHistoricalJson<RawOi[]>(url, binanceScheduler);
-    if (!batch.length) break;
-    // Binance may return a page in newest-first order. Advance from the
-    // greatest timestamp, not the final array element, and ignore overlap.
-    const pageRows = batch
-      .map((r) => ({
-        time: Number(r.timestamp),
-        openInterest: Number(r.sumOpenInterest),
-        openInterestValue: Number(r.sumOpenInterestValue),
-      }))
-      .filter((r) =>
-        Number.isFinite(r.time) &&
-        Number.isFinite(r.openInterest) &&
-        Number.isFinite(r.openInterestValue) &&
-        r.time >= from &&
-        r.time <= to
-      );
-    if (!pageRows.length) break;
-    rows.push(...pageRows);
-    cursor = getNextOiCursor(pageRows.map((r) => ({ timestamp: r.time })), cursor);
-    if (batch.length < 500) break;
+  const params = new URLSearchParams({
+    symbol,
+    from: String(from),
+    to: String(to),
+  });
+  const response = await fetch(`/api/historical-oi?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  const payload = await response.json() as {
+    rows?: OpenInterestPoint[];
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error ?? `Historical OI proxy failed (HTTP ${response.status})`);
   }
-  return rows.sort((a, b) => a.time - b.time);
+  if (!Array.isArray(payload.rows)) {
+    throw new Error("Historical OI proxy returned an invalid response");
+  }
+  return payload.rows;
 }
 
 interface RawMarkKline {
