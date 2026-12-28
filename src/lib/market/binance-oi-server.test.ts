@@ -34,7 +34,7 @@ describe("server-side Binance OI history", () => {
   it("paginates backwards using the oldest timestamp and returns chronological rows", async () => {
     const from = now - 503 * 300_000;
     const firstPage = Array.from({ length: 500 }, (_, index) => oiRow(now - (index + 1) * 300_000));
-    const olderPage = [oiRow(from + 300_000), oiRow(from + 600_000), oiRow(from + 900_000)];
+    const olderPage = [oiRow(from), oiRow(from + 300_000), oiRow(from + 600_000)];
     const urls: URL[] = [];
     const fetchImpl: typeof fetch = async (input) => {
       const url = new URL(String(input));
@@ -45,9 +45,9 @@ describe("server-side Binance OI history", () => {
     const rows = await fetchHistoricalOi("BTCUSDT", from, now, fetchImpl);
 
     expect(urls).toHaveLength(2);
-    expect(Number(urls[1]!.searchParams.get("endTime"))).toBe(from + 2 * 300_000 - 1);
+    expect(Number(urls[1]!.searchParams.get("endTime"))).toBe(from + 3 * 300_000 - 1);
     expect(rows).toHaveLength(503);
-    expect(rows[0]!.time).toBe(from + 300_000);
+    expect(rows[0]!.time).toBe(from);
     expect(rows.at(-1)!.time).toBe(now - 300_000);
   });
 
