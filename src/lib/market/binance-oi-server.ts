@@ -87,12 +87,14 @@ export async function fetchHistoricalOi(
   if (to > Date.now() + 60_000) throw new Error("OI end time cannot be in the future");
 
   const byTime = new Map<number, HistoricalOiPoint>();
-  let cursor = from;
-  for (let page = 0; page < MAX_PAGES && cursor <= to; page++) {
-    const batch = await fetchOiPage(symbol, cursor, to, fetchImpl);
+  // Walk backwards from the newest page. Binance OI history is most-recent-first;
+  // advancing startTime from the newest timestamp can skip older history.
+  let cursorEnd = to;
+  for (let page = 0; page < MAX_PAGES && cursorEnd >= from; page++) {
+    const batch = await fetchOiPage(symbol, from, cursorEnd, fetchImpl);
     if (batch.length === 0) break;
 
-    let newestTime = -Infinity;
+    let oldestTime = Infinity;
     for (const row of batch) {
       const time = Number(row.timestamp);
       const openInterest = Number(row.sumOpenInterest);
@@ -100,17 +102,17 @@ export async function fetchHistoricalOi(
       if (!Number.isFinite(time) || !Number.isFinite(openInterest) || !Number.isFinite(openInterestValue)) {
         throw new Error("Binance OI response contains invalid numeric fields");
       }
-      newestTime = Math.max(newestTime, time);
+      oldestTime = Math.min(oldestTime, time);
       if (time >= from && time <= to) {
         byTime.set(time, { time, openInterest, openInterestValue });
       }
     }
 
-    const next = newestTime + 1;
-    if (!Number.isFinite(newestTime) || next <= cursor) {
-      throw new Error("Binance OI pagination did not advance");
+    const next = oldestTime - 1;
+    if (!Number.isFinite(oldestTime) || next >= cursorEnd) {
+      throw new Error("Binance OI pagination did not move backwards");
     }
-    cursor = next;
+    cursorEnd = next;
     if (batch.length < PAGE_SIZE) break;
   }
 
