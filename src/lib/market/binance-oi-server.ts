@@ -30,7 +30,6 @@ const MAX_PAGES = 24;
 
 async function fetchOiPage(
   symbol: string,
-  from: number,
   to: number,
   fetchImpl: typeof fetch,
 ): Promise<RawOiPoint[]> {
@@ -40,7 +39,6 @@ async function fetchOiPage(
     url.search = new URLSearchParams({
       symbol,
       period: "5m",
-      startTime: String(from),
       endTime: String(to),
       limit: String(PAGE_SIZE),
     }).toString();
@@ -91,7 +89,7 @@ export async function fetchHistoricalOi(
   // advancing startTime from the newest timestamp can skip older history.
   let cursorEnd = to;
   for (let page = 0; page < MAX_PAGES && cursorEnd >= from; page++) {
-    const batch = await fetchOiPage(symbol, from, cursorEnd, fetchImpl);
+    const batch = await fetchOiPage(symbol, cursorEnd, fetchImpl);
     if (batch.length === 0) break;
 
     let oldestTime = Infinity;
